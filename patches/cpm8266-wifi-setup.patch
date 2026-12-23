@@ -57,7 +57,7 @@ index 936ef19..4d6f309 100644
  
  #endif
 diff --git a/code/wifi.c b/code/wifi.c
-index 2ef6b14..dbf9a0f 100644
+index 2ef6b14..e711256 100644
 --- a/code/wifi.c
 +++ b/code/wifi.c
 @@ -10,6 +10,8 @@
@@ -195,7 +195,7 @@ index 2ef6b14..dbf9a0f 100644
 -  wifi_station_set_auto_connect(1);
 -  wifi_station_connect();
 +
-+  haveCreds = wifi_station_get_config(&stationConf) && stationConf.ssid[0] != 0;
++  haveCreds = wifi_station_get_config_default(&stationConf) && stationConf.ssid[0] != 0;
 +  for (attempt = 0; attempt < 3; attempt++) {
 +    if (!haveCreds) {
 +      if (!ask_credentials(&stationConf)) {

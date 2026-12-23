@@ -106,6 +106,65 @@ Reproduce: `scripts/size-tuning.sh` applies all four groups to a clean 7.3.10
 tree (config via scripts/config, source via the four constants and the printk
 ring), and `patches/size-tuning.patch` is the source half as a diff.
 
+### Removing what the hardware cannot use
+
+A different cut from the one above: not shrinking a table, but dropping features
+that exist for hardware this chip is not. Measured after each group, text and
+RAM separately because they hit different walls.
+
+CPU hotplug, the obvious candidate: nothing to remove. `CONFIG_HOTPLUG_CPU` does
+not exist for xtensa and is not set anywhere in this config, and
+`cpuhp_hp_states` is not a per-CPU array as its name suggests. It is the static
+table of hotplug steps, 59 entries of 80 bytes, and the boot path itself
+dispatches through it to initialize every subsystem in order. Deleting it
+deletes the initialization mechanism, not a feature the hardware lacks.
+Measured saving: 0 bytes.
+
+`CONFIG_SYSFS` and `CONFIG_KERNFS` off: text -68,956, .data -1,248, .bss -8,320,
+RAM -9,568. The kernel still links, and `/sys` is simply empty. Nothing in this
+config registers a sysfs attribute that the boot path needs, and devtmpfs does
+not sit on kernfs, so `/dev` still appears.
+
+Input, serio, HID, USB, hardware random and hwmon off: text -148,932, .data
+-2,912, .bss -120, RAM -3,032. Per item, text from the objects that were linked
+before the cut:
+
+    drivers/input            90,487   evdev, joydev, the keyboard and mouse stack
+    drivers/hid              41,936   HID core and hid-generic
+    drivers/hwmon             6,727
+    drivers/char/hw_random    4,387
+    drivers/usb                 207   the little that was left without a host driver
+    drivers/tty/serio             0   built nothing without a port
+    drivers/scsi                  0   built nothing without a disk
+
+Could not remove, honestly:
+
+- `CONFIG_SCSI_MOD` stays on even when disabled: something in the block layer
+  selects it. It builds no objects, so it costs nothing.
+- `CONFIG_GPIOLIB_LEGACY` stays on: selected by the GPIO path this platform uses.
+- `DEVTMPFS` and `PROC_FS` are kept on purpose. A booting kernel needs `/dev`
+  and it needs `/proc` for anything to look at; together they are a few KB of
+  text and no measurable RAM.
+- The CPU hotplug step table, as above.
+
+Where the two walls stand:
+
+    text        2,330,307 -> 2,041,683    1.95 MiB against the 1 MiB window
+    .data+.bss    133,576 ->    77,456    4,464 spare of ~81,920
+
+RAM fits for the first time, with 4,464 bytes spare. It cannot boot with them.
+The first task needs a kernel stack (KERNEL_STACK_SIZE, 8,192 bytes) plus a
+task_struct (~1.6 KB on 32-bit !SMP) out of the same memory, about 9.6 KB, so
+the kernel links with 4,464 bytes spare and is roughly 5 KB short of being able
+to create one task, before a slab cache, a dentry or an inode exists. That is
+the honest number: it links, and then it has nothing to run with.
+
+The flash wall barely moved. 148,932 bytes of text is 14% of the window the
+code has to fit in, and the text is still 993,107 bytes over it.
+
+`configs/lx106_defconfig.min` is this configuration as savedefconfig writes it,
+31 lines.
+
 ## 2. uARM8266, ARM emulator running Ubuntu 9: builds, cannot boot
 
 Builds clean with arduino-cli and esp8266 core 3.1.2 once `cpu.h` is fixed to
@@ -269,6 +328,6 @@ and XTENSA_GNU_CONFIG pointing at its esp8266 dynconfig.
 
 ## Layout
 
-    configs/    lx106_defconfig and the resolved .config
+    configs/    lx106_defconfig, .resolved, .min (the stripped config)
     patches/    arch/xtensa/variants/lx106 headers, size-tuning.patch
     scripts/    build.sh, build-wifi.sh, size-tuning.sh

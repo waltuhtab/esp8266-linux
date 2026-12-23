@@ -23,3 +23,9 @@ sed -i 's/^#define WAIT_TABLE_BITS 8$/#define WAIT_TABLE_BITS 4/'       kernel/s
 # so the two consumers are edited directly.
 sed -i 's/^#define __LOG_BUF_LEN (1 << CONFIG_LOG_BUF_SHIFT)$/#define __LOG_BUF_LEN (1 << 10)/' kernel/printk/printk.c
 sed -i 's/^_DEFINE_PRINTKRB(printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS,$/_DEFINE_PRINTKRB(printk_rb_static, 10 - PRB_AVGBITS,/' kernel/printk/printk.c
+
+# Group 5 - features for hardware this chip is not (measured separately)
+./scripts/config --file "$O/.config" \
+	--disable SYSFS --disable KERNFS \
+	--disable INPUT --disable SERIO --disable HID_SUPPORT --disable USB_SUPPORT \
+	--disable HW_RANDOM --disable HWMON --disable GPIOLIB_LEGACY

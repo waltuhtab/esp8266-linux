@@ -86,31 +86,48 @@ Then `DIR` (lists ASM.COM, DDT.COM, ED.COM, PIP.COM, STAT.COM and the rest),
 `TYPE FILES.TXT`, and `STAT DSK:` for drive geometry - that last one proves the
 disk layer is real. `B:` then `DIR` switches disks.
 
-## 5. WiFi edition: blocked on the SDK era, with the numbers
+## 5. WiFi edition: builds, telnet on 23, 42 KB of CP/M RAM
 
-cpm8266's WIFI target was written against ESP8266 NONOS SDK 1.5.4. Against a
-current SDK (2.2, as shipped with the Arduino core) it does not link: the 2.2
-libraries have no libdhcps, no libupgrade, no libcirom and lwip2 instead of
-lwip, and libmain expects the application to provide the FreeRTOS-style heap
-hooks that 1.5 exported (pvPortMalloc, pvPortZalloc, vPortFree). Those hooks can
-be and were shimmed onto the ROM allocator (mem_malloc/mem_zalloc/mem_free), but
-`dhcps_stop` and the SDK's own timer posting remain unresolved. The clean fix is
-to build against SDK 1.5.4 libraries or esp-open-sdk, not to keep patching.
+Built against ESP8266 NONOS SDK 2.0.0 (the 1.5.4 the tree was written for is not
+obtainable any more; 2.0.0 is the closest era that still ships liblwip, libupgrade
+and libcrypto). Toolchain: xtensa-lx106-elf-gcc 10.3 from the Arduino core.
 
-What is measured and solid:
-- Emulator overhead: ~4.6 KB of state plus 13 KB of code (from the NOSDK ELF).
-- Cost of WiFi: the same tree reports under 48 KB free heap with the SDK's WiFi
-  and TCP/IP stacks loaded, against over 80 KB bare metal. That is ~32 KB.
-- Upstream's WIFI build ships a 38 KB CP/M machine and its author notes that a
-  36 KB variant leaves only 5.9 KB free inside MBASIC and cannot run Turbo Pascal.
+Fixes needed to link a 2017 WIFI target against that SDK:
+- espincludes.h's hand-written ets_* prototypes collide with osapi.h; guarded
+  under NOSDK so the SDK's own declarations win for WIFI.
+- eagle.app.v6.ld from the SDK (the Arduino package ships only eagle.flash.*.ld).
+- link line: -lmain -lnet80211 -lwpa -lwpa2 -llwip -lpp -lphy -lupgrade -ldriver
+  -ljson -lcrypto, plus -lc for memchr.
 
-So of ~80 KB, WiFi takes ~32 KB, the emulator takes ~5 KB and the stack takes a
-few KB more, which is exactly why 36-38 KB of guest RAM is where it lands. The
-reclaimable slack is in the emulator, not the guest: the 4 KB flash buffer, the
-512-byte receive buffer, and the Z80 interpreter's flags tables. Cutting those
-buys single-digit KB at best and costs disk throughput. A realistic ceiling with
-WiFi is around 44-48 KB of CP/M RAM, and only by trimming the emulator to the
-bone and accepting a slower disk path.
+Measured, image at 42 KB of CP/M RAM:
+    text 237,899  data 892  bss 73,096
+    _heap_start 0x3fffa9a0, free heap 5,728 bytes of the 80 KB DRAM segment
+
+The RAM arithmetic, measured by rebuilding at each size and reading _heap_start
+(DRAM segment ends at 0x3fffc000):
+
+    CP/M RAM   free heap, upstream buffers   free heap, trimmed buffers
+     38 KB           9,056                         9,824
+     40 KB           7,008                         7,776
+     42 KB           4,960                         5,728
+     44 KB           2,912                         3,680
+     46 KB             864                         1,632
+     48 KB        does not link
+
+Trimming IOBUFSIZE from 512 to 128 in conio.c and wifi.c buys 768 bytes total.
+Trimming flashBuf from 4,096 to 512 was costed at 3,584 bytes and then rejected:
+FlushDisk() erases a 4 KB sector and writes the whole buffer back, so a 512-byte
+buffer would erase 4 KB and rewrite only 512 bytes, destroying the rest of the
+block. Every CP/M disk write would corrupt the neighbouring seven sectors.
+
+So: 42 KB ships (5.7 KB free heap), 44 KB is the aggressive option at 3.7 KB,
+46 KB leaves 1.6 KB and is not defensible, 48 KB does not fit at all. The cost of
+WiFi itself is about 32 KB: under 48 KB free heap with the SDK's stacks loaded
+against over 80 KB bare metal.
+
+Credentials are compiled in at wifi.c, in user_init() - the upstream tree
+hardcodes its author's own network there, and config.h's AP_SSID is not used by
+this path. Set your own and rebuild with scripts/build-wifi.sh.
 
 ## Build
 

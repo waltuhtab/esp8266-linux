@@ -35,6 +35,77 @@ Verdict: dead. Nothing in the port forbids the chip's ABI - mainline has a
 call0 kernel ABI, call0-only userspace, no-MMU and XIP (xip_kc705_defconfig
 ships a working XIP nommu config). The RAM and the mapping window are what kill it.
 
+### The resize experiment: how far the statics shrink, and where it stops
+
+Nothing was removed. Every static allocation of 512 bytes or more in the linked
+image was inventoried, mapped to the thing that sizes it, and resized for one
+CPU, 80 KB of RAM, no hotplug, no NUMA, one serial port. Four groups, rebuilt
+and measured after each.
+
+    item                     sized by                              before -> after
+    init_thread_union        KERNEL_STACK_SHIFT=13 (8 KB stack)        8,192 -> 8,192
+    _printk_rb_static_infos  2^(LOG_BUF_SHIFT-PRB_AVGBITS) descs     11,264 -> 2,816
+    __log_buf                1<<CONFIG_LOG_BUF_SHIFT                  4,096 -> 1,024
+    printk pbufs (2x)        1024-char line buffers                   6,144 -> 6,144
+    cpuhp_hp_states          CPUHP_AP_ONLINE_DYN entries              4,720 -> 4,720
+    object_map (mm/slub.c)   MAX_OBJS_PER_PAGE                        4,096 -> 4,096
+    zeroes (compiler-local)  PAGE_SIZE scratch                        4,096 -> 4,096
+    kernfs_pr_cont_buf       PAGE_SIZE scratch                        4,096 -> 4,096
+    in_lookup_hashtable      IN_LOOKUP_SHIFT=10                       4,096 -> 256
+    ucounts_hashtable        UCOUNTS_HASHTABLE_BITS=10                4,096 -> 64
+    accent_table (VT keymap) VT enabled                               3,072 -> 0
+    __dtb_start              built-in DTB                             2,983 -> 2,983
+    irq_desc                 NR_IRQS = XCHAL_NUM_INTERRUPTS+1 = 35    2,240 -> 2,240
+    timer_bases              NR_CPUS                                  2,132 -> 2,132
+    clk_hashtable            CLK_HASH_BITS=9                          2,048 -> 64
+    folio_wait_table         PAGE_WAIT_TABLE_BITS=8                   2,048 -> 128
+    bit_wait_table           WAIT_TABLE_BITS=8                        2,048 -> 128
+    translations (VT)        VT enabled                               2,048 -> 0
+    serial8250_ports         SERIAL_8250_NR_UARTS=4                   2,176 -> 544
+    tasklist_lock            one cacheline-padded rwlock              2,048 -> 2,048
+    runqueues                NR_CPUS (already 1)                      1,680 -> 1,680
+    sys_call_table           syscall count                            1,892 -> 1,892
+
+Measured, .data + .bss, after each group:
+
+    baseline                                                         133,576
+    1  config: VT off, Unix98 ptys off, SERIAL_8250_NR_UARTS 4 -> 1    116,424   -17,152
+    2  hash tables: IN_LOOKUP_SHIFT 10->6, PAGE_WAIT_TABLE_BITS 8->4,
+       UCOUNTS_HASHTABLE_BITS 10->4, CLK_HASH_BITS 9->4               104,648   -11,776
+    3  wait table: WAIT_TABLE_BITS 8->4                               102,728    -1,920
+    4  printk ring: 4 KB / 128 descs -> 1 KB / 32 descs                90,056   -12,672
+
+90,056 bytes = 87.9 KiB, 8,136 over the ~81,920 usable: 1.10x. Nothing in the
+four groups deletes a subsystem. Scheduler, VFS, printk, timer and IRQ core,
+page allocator, slub and sysfs are all still present and doing their normal
+work. The kernel is still a Linux kernel in composition. It is 8 KB over, and
+it has not allocated a task struct, a page table or a slab yet.
+
+Where it stops: the remaining 90 KB is the init stack (8,192), printk (9,984),
+the CPU hotplug state table (4,720), slub's object map (4,096), two PAGE_SIZE
+scratch buffers (8,192), irq_desc (2,240), timer bases (2,132), tasklist_lock
+(2,048), the runqueues (1,680), sys_call_table (1,892), and a long tail of
+small statics. Each is either a page-sized buffer the code indexes with
+PAGE_SIZE, or a core structure whose size is the structure. Getting the last
+8 KB means deleting one of those subsystems, and at that point the label is
+wrong.
+
+One more resize exists and is deliberately not applied: the init stack, 8 KB
+to 4 KB, exactly -4,096 bytes (only the init stack is static; per-task stacks
+come from the page allocator). With !SMP and !PREEMPT the deepest chain is
+probably under 2 KB, but nobody has measured it on this board, so it stays at
+8 KB until someone does.
+
+The second wall does not move. Even a kernel that fit in RAM would need its
+code split or paged: XIP text is 2,259,571 bytes against the 1 MiB flash-cache
+window at 0x40200000. Shrinking the statics by 43,520 bytes does not move the
+code by a byte, and the code wall is the one people do not expect, because it
+is independent of every RAM number above.
+
+Reproduce: `scripts/size-tuning.sh` applies all four groups to a clean 7.3.10
+tree (config via scripts/config, source via the four constants and the printk
+ring), and `patches/size-tuning.patch` is the source half as a diff.
+
 ## 2. uARM8266, ARM emulator running Ubuntu 9: builds, cannot boot
 
 Builds clean with arduino-cli and esp8266 core 3.1.2 once `cpu.h` is fixed to
@@ -199,5 +270,5 @@ and XTENSA_GNU_CONFIG pointing at its esp8266 dynconfig.
 ## Layout
 
     configs/    lx106_defconfig and the resolved .config
-    patches/    arch/xtensa/variants/lx106 headers
-    scripts/    build.sh
+    patches/    arch/xtensa/variants/lx106 headers, size-tuning.patch
+    scripts/    build.sh, build-wifi.sh, size-tuning.sh

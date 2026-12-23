@@ -1,0 +1,87 @@
+diff --git a/drivers/clk/clk.c b/drivers/clk/clk.c
+index d045e8d..aa1b6de 100644
+--- a/drivers/clk/clk.c
++++ b/drivers/clk/clk.c
+@@ -36,7 +36,7 @@ static struct task_struct *enable_owner;
+ static int prepare_refcnt;
+ static int enable_refcnt;
+ 
+-#define CLK_HASH_BITS 9
++#define CLK_HASH_BITS 4
+ static DEFINE_HASHTABLE(clk_hashtable, CLK_HASH_BITS);
+ 
+ static HLIST_HEAD(clk_root_list);
+diff --git a/fs/dcache.c b/fs/dcache.c
+index 238f10a..a8d5aa3 100644
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -122,7 +122,7 @@ static inline struct hlist_bl_head *d_hash(unsigned long hashlen)
+ 		runtime_const_shift_right_32(hashlen, d_hash_shift);
+ }
+ 
+-#define IN_LOOKUP_SHIFT 10
++#define IN_LOOKUP_SHIFT 6
+ static struct hlist_bl_head in_lookup_hashtable[1 << IN_LOOKUP_SHIFT];
+ 
+ static inline struct hlist_bl_head *in_lookup_hash(const struct dentry *parent,
+diff --git a/kernel/printk/printk.c b/kernel/printk/printk.c
+index a14ab64..4dd1c7c 100644
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -500,7 +500,7 @@ static struct latched_seq clear_seq = {
+ 
+ /* record buffer */
+ #define LOG_ALIGN __alignof__(unsigned long)
+-#define __LOG_BUF_LEN (1 << CONFIG_LOG_BUF_SHIFT)
++#define __LOG_BUF_LEN (1 << 10)
+ #define LOG_BUF_LEN_MAX ((u32)1 << 31)
+ static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
+ static char *log_buf = __log_buf;
+@@ -516,7 +516,7 @@ static u32 log_buf_len = __LOG_BUF_LEN;
+ #if CONFIG_LOG_BUF_SHIFT <= PRB_AVGBITS
+ #error CONFIG_LOG_BUF_SHIFT value too small.
+ #endif
+-_DEFINE_PRINTKRB(printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS,
++_DEFINE_PRINTKRB(printk_rb_static, 10 - PRB_AVGBITS,
+ 		 PRB_AVGBITS, &__log_buf[0]);
+ 
+ static struct printk_ringbuffer printk_rb_dynamic;
+diff --git a/kernel/sched/wait_bit.c b/kernel/sched/wait_bit.c
+index 348f721..f9a7c97 100644
+--- a/kernel/sched/wait_bit.c
++++ b/kernel/sched/wait_bit.c
+@@ -7,7 +7,7 @@
+  * The implementation of the wait_bit*() and related waiting APIs:
+  */
+ 
+-#define WAIT_TABLE_BITS 8
++#define WAIT_TABLE_BITS 4
+ #define WAIT_TABLE_SIZE (1 << WAIT_TABLE_BITS)
+ 
+ static wait_queue_head_t bit_wait_table[WAIT_TABLE_SIZE] __cacheline_aligned;
+diff --git a/kernel/ucount.c b/kernel/ucount.c
+index 94b7050..a00a6bb 100644
+--- a/kernel/ucount.c
++++ b/kernel/ucount.c
+@@ -15,7 +15,7 @@ struct ucounts init_ucounts = {
+ 	.count = RCUREF_INIT(1),
+ };
+ 
+-#define UCOUNTS_HASHTABLE_BITS 10
++#define UCOUNTS_HASHTABLE_BITS 4
+ #define UCOUNTS_HASHTABLE_ENTRIES (1 << UCOUNTS_HASHTABLE_BITS)
+ static struct hlist_nulls_head ucounts_hashtable[UCOUNTS_HASHTABLE_ENTRIES] = {
+ 	[0 ... UCOUNTS_HASHTABLE_ENTRIES - 1] = HLIST_NULLS_HEAD_INIT(0)
+diff --git a/mm/filemap.c b/mm/filemap.c
+index 398bbdb..65cd743 100644
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -1068,7 +1068,7 @@ EXPORT_SYMBOL(filemap_invalidate_unlock_two);
+  * at a cost of "thundering herd" phenomena during rare hash
+  * collisions.
+  */
+-#define PAGE_WAIT_TABLE_BITS 8
++#define PAGE_WAIT_TABLE_BITS 4
+ #define PAGE_WAIT_TABLE_SIZE (1 << PAGE_WAIT_TABLE_BITS)
+ static wait_queue_head_t folio_wait_table[PAGE_WAIT_TABLE_SIZE] __cacheline_aligned;
+ 

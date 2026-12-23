@@ -1,0 +1,231 @@
+diff --git a/code/Makefile b/code/Makefile
+index 1067fc5..7245f8b 100644
+--- a/code/Makefile
++++ b/code/Makefile
+@@ -77,8 +77,8 @@ ifeq (NOSDK, $(BUILD))
+ endif
+ 
+ ifeq (WIFI, $(BUILD))
+- SRCS		:= $(SRCS) wifi.c
+- OBJS		:= $(OBJS) wifi.o
++ SRCS		:= $(SRCS) wifi.c wifi_shim.c
++ OBJS		:= $(OBJS) wifi.o wifi_shim.o
+ endif
+ 
+ 
+@@ -152,6 +152,10 @@ nosdk/startup.o: nosdk/startup.S
+ endif
+ 
+ ifeq (WIFI, $(BUILD))
++wifi_shim.o: wifi_shim.c
++	@echo [CC] $<
++	@$(GCC) $(CFLAGS) -o $@ -c $<
++
+ wifi.o: wifi.c
+ 	@echo [CC] $<
+ 	@$(GCC) $(CFLAGS) -o $@ -c $<
+diff --git a/code/conio.c b/code/conio.c
+index 3e9064c..2c8ee7c 100644
+--- a/code/conio.c
++++ b/code/conio.c
+@@ -12,7 +12,7 @@
+ 
+ #include "conio.h"
+ 
+-#define IOBUFSIZE   512
++#define IOBUFSIZE   128
+ 
+ static volatile uint8_t rxBuf[IOBUFSIZE];
+ static volatile uint16_t rxR = 0;
+diff --git a/code/espincludes.h b/code/espincludes.h
+index 936ef19..4d6f309 100644
+--- a/code/espincludes.h
++++ b/code/espincludes.h
+@@ -7,6 +7,7 @@
+ #define RODATA_ATTR __attribute__((section(".irom.text"))) __attribute__((aligned(4)))
+ #define ROMSTR_ATTR __attribute__((section(".irom.text.romstr"))) __attribute__((aligned(4)))
+ 
++#ifdef NOSDK
+ typedef struct espconn espconn;
+ 
+ // void *ets_memcpy(void *dest, const void *src, size_t n);
+@@ -53,5 +54,6 @@ void *pvPortZalloc(size_t);
+ void *vPortMalloc(size_t xWantedSize);
+ void pvPortFree(void *ptr);
+ void vPortFree(void *ptr);
++#endif /* NOSDK: with the SDK these come from osapi.h */
+ 
+ #endif
+diff --git a/code/wifi.c b/code/wifi.c
+index 2ef6b14..dbf9a0f 100644
+--- a/code/wifi.c
++++ b/code/wifi.c
+@@ -10,6 +10,8 @@
+ #include "user_config.h"
+ #include "espconn.h"
+ #include "gpio16.h"
++#include "eagle_soc.h"
++#include "uart_register.h"
+ 
+ #include "espincludes.h"
+ 
+@@ -30,7 +32,7 @@ static struct espconn *conn=NULL;
+ static struct espconn server;
+ static esp_tcp tcpconfig;
+ 
+-#define IOBUFSIZE   512
++#define IOBUFSIZE   128
+ 
+ static volatile uint8_t needKickstart=true;
+ static volatile uint8_t txBuf[IOBUFSIZE];
+@@ -38,6 +40,7 @@ static volatile uint16_t txR = 0;
+ static volatile uint16_t txW = 0;
+ 
+ static volatile uint32_t cnt;
++static volatile int gotIp = 0;
+ 
+ //
+ //
+@@ -149,6 +152,7 @@ void	wifi_handle_event_cb(System_Event_t	*evt) {
+       gpio16_output_set(0);	
+       break;
+     case	EVENT_STAMODE_DISCONNECTED:
++      gotIp = 0;
+ //      os_printf("disconnect	from	ssid	%s,	reason	%d\n", evt->event_info.disconnected.ssid,	evt->event_info.disconnected.reason);
+       gpio16_output_set(0);	
+       break;
+@@ -156,6 +160,7 @@ void	wifi_handle_event_cb(System_Event_t	*evt) {
+ //      os_printf("mode:	%d	->	%d\n",	evt->event_info.auth_change.old_mode,	evt->event_info.auth_change.new_mode);
+       break;
+     case	EVENT_STAMODE_GOT_IP:
++      gotIp = 1;
+ //      os_printf("ip:"	IPSTR	",mask:"	IPSTR	",gw:"	IPSTR, IP2STR(&evt->event_info.got_ip.ip),IP2STR(&evt->event_info.got_ip.mask), IP2STR(&evt->event_info.got_ip.gw));
+ //      os_printf("\n");
+       gpio16_output_set(1);	
+@@ -177,10 +182,71 @@ void	wifi_handle_event_cb(System_Event_t	*evt) {
+ //
+ //
+ //
++
++/*
++ * Serial setup console. Runs on UART0 at 9600 8N1 before CP/M starts, and only
++ * when no credentials are stored (or the stored ones fail). Uses the UART FIFO
++ * directly: the RX interrupt is not enabled at this point, so polling is safe.
++ */
++
++static void ser_putc(char c) {
++  while (((READ_PERI_REG(UART_STATUS(0)) >> UART_TXFIFO_CNT_S) & UART_TXFIFO_CNT) > 100) ;
++  WRITE_PERI_REG(UART_FIFO(0), c);
++}
++
++static void ser_puts(const char *s) { while (*s) ser_putc(*s++); }
++
++static int ser_getc(void) {
++  if ((((READ_PERI_REG(UART_STATUS(0)) >> UART_RXFIFO_CNT_S) & UART_RXFIFO_CNT)) == 0) return -1;
++  return (int)(READ_PERI_REG(UART_FIFO(0)) & 0xff);
++}
++
++static int ser_getline(char *buf, int max, int timeout_ms, int hidden) {
++  int n = 0;
++  uint32 start = system_get_time();
++  for (;;) {
++    int c;
++    system_soft_wdt_feed();
++    c = ser_getc();
++    if (c >= 0) {
++      if (c == '\r' || c == '\n') { ser_puts("\r\n"); buf[n] = 0; return n; }
++      if ((c == 8 || c == 127) && n > 0) { n--; if (!hidden) ser_puts("\b \b"); continue; }
++      if (c >= 32 && c < 127 && n < max - 1) { buf[n++] = (char)c; ser_putc(hidden ? '*' : (char)c); }
++      continue;
++    }
++    if ((system_get_time() - start) > (uint32)timeout_ms * 1000) { buf[n] = 0; return -1; }
++  }
++}
++
++static int ask_credentials(struct station_config *conf) {
++  char ssid[33], pass[65];
++  int n;
++  ser_puts("\r\n=== ESP8266 CP/M - WiFi setup ===\r\n");
++  ser_puts("SSID: ");
++  n = ser_getline(ssid, 33, 60000, 0);
++  if (n <= 0) return 0;
++  ser_puts("Password: ");
++  n = ser_getline(pass, 65, 60000, 1);
++  if (n < 0) return 0;
++  ets_memset(conf, 0, sizeof(*conf));
++  ets_memcpy(conf->ssid, ssid, 32);
++  ets_memcpy(conf->password, pass, 64);
++  return 1;
++}
++
++static int wait_ip(int ms) {
++  uint32 start = system_get_time();
++  while (!gotIp) {
++    system_soft_wdt_feed();
++    if ((system_get_time() - start) > (uint32)ms * 1000) return 0;
++  }
++  return 1;
++}
++
+ void ICACHE_FLASH_ATTR user_init() {
+   struct station_config stationConf;
+-  const char ssid[32] = "01111523287";
+-  const char password[32] = "jamsheed12";
++  int haveCreds;
++  int attempt;
+ 
+   // Bump up speed to 160MHz
+   REG_SET_BIT(0x3ff00014, BIT(0));
+@@ -191,16 +257,45 @@ void ICACHE_FLASH_ATTR user_init() {
+   gpio16_output_set(0);	
+ 
+   InitMachine();
+- 
+-  ets_install_putc1((void *)TcpSend);
++
++  /* Serial console for setup: 9600 8N1, same rate CP/M used on this UART. */
++  uart_div_modify(0, 160000000 / 9600);
++  ser_puts("\r\nESP8266 CP/M - WiFi edition\r\n");
+ 
+   wifi_set_opmode(STATION_MODE);
+-  ets_memcpy(&stationConf.ssid, ssid, 32);
+-  ets_memcpy(&stationConf.password, password, 32);
+   wifi_set_event_handler_cb(wifi_handle_event_cb);
+-  wifi_station_set_config(&stationConf);
+-  wifi_station_set_auto_connect(1);
+-  wifi_station_connect();
++
++  haveCreds = wifi_station_get_config(&stationConf) && stationConf.ssid[0] != 0;
++  for (attempt = 0; attempt < 3; attempt++) {
++    if (!haveCreds) {
++      if (!ask_credentials(&stationConf)) {
++        ser_puts("No input received. Trying again.\r\n");
++        continue;
++      }
++      wifi_station_set_config(&stationConf);   /* persists to flash */
++      haveCreds = 1;
++    } else {
++      ser_puts("Connecting to saved network...\r\n");
++    }
++    wifi_station_set_auto_connect(1);
++    wifi_station_connect();
++    if (wait_ip(20000)) break;
++    ser_puts("\r\nCould not connect. Enter the credentials again.\r\n");
++    haveCreds = 0;
++  }
++  if (gotIp) {
++    struct ip_info ip;
++    char line[64];
++    wifi_get_ip_info(STATION_IF, &ip);
++    os_sprintf(line, "Connected. telnet %d.%d.%d.%d 23\r\n",
++               ip.ip.addr & 0xff, (ip.ip.addr >> 8) & 0xff,
++               (ip.ip.addr >> 16) & 0xff, (ip.ip.addr >> 24) & 0xff);
++    ser_puts(line);
++  } else {
++    ser_puts("Not connected. CP/M still starts; fix WiFi and reboot.\r\n");
++  }
++
++  ets_install_putc1((void *)TcpSend);
+ 
+   espconn_tcp_set_max_con(1);
+   ets_memset(&server, 0, sizeof(server));

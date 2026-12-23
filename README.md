@@ -125,9 +125,45 @@ So: 42 KB ships (5.7 KB free heap), 44 KB is the aggressive option at 3.7 KB,
 WiFi itself is about 32 KB: under 48 KB free heap with the SDK's stacks loaded
 against over 80 KB bare metal.
 
-Credentials are compiled in at wifi.c, in user_init() - the upstream tree
-hardcodes its author's own network there, and config.h's AP_SSID is not used by
-this path. Set your own and rebuild with scripts/build-wifi.sh.
+### Setup: credentials are entered on the serial console
+
+Nothing is compiled in. On boot the firmware asks the NONOS SDK for its stored
+station config (`wifi_station_get_config`, which reads the flash copy). If the
+SSID is empty it prompts on UART0 at 9600 8N1 for SSID and password, saves them
+with `wifi_station_set_config` (the SDK persists them to flash), connects, and
+starts CP/M. Later boots reuse the stored config and never ask. If a connection
+attempt does not get an IP within 20 seconds it prints a failure line and asks
+again, up to three attempts, then starts CP/M anyway rather than hanging.
+
+First boot, exactly as it appears on the terminal at 9600:
+
+    ESP8266 CP/M - WiFi edition
+    === ESP8266 CP/M - WiFi setup ===
+    SSID: MyNetwork
+    Password: **********
+    Connected. telnet 192.168.1.42 23
+
+Second and later boots:
+
+    ESP8266 CP/M - WiFi edition
+    Connecting to saved network...
+    Connected. telnet 192.168.1.42 23
+
+If the stored network is gone:
+
+    ESP8266 CP/M - WiFi edition
+    Connecting to saved network...
+    Could not connect. Enter the credentials again.
+    SSID:
+
+The setup lines all print before CP/M starts and before the console is switched
+to the telnet socket, so nothing collides with the guest's own output. Changing
+networks: there is no key to press, the prompt only appears when the stored
+credentials fail, so flash the image again (write_flash at 0x0 leaves the SDK
+config sector alone) or erase_flash first to force a fresh prompt.
+
+v0.2 shipped with the upstream author's own SSID and password compiled in and is
+superseded by v0.3.
 
 ## Build
 

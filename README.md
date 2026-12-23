@@ -165,6 +165,88 @@ code has to fit in, and the text is still 993,107 bytes over it.
 `configs/lx106_defconfig.min` is this configuration as savedefconfig writes it,
 31 lines.
 
+### Cutting code, and what the flash window actually is
+
+Code and RAM are different walls, so the cuts are measured separately.
+
+Block layer, KALLSYMS, AIO, EVENTFD, SIGNALFD, TIMERFD, EPOLL and FUTEX off:
+text -473,988, .data -1,952, .bss -1,816. All eight were genuinely enabled.
+Nothing in this config opens a disk, and none of the fd families is reachable
+from a boot path.
+
+Display: already nothing. LOGO, DUMMY_CONSOLE, FB, DRM, BACKLIGHT, FONT and VT
+are all unset and not selected by anything. The console layer in this build is
+the 8250 driver on one port plus the printk ring, so there is no saving to
+claim here.
+
+Two corrections to the inventory above, from measuring the symbols by the gap
+to the next one rather than trusting nm's size field:
+
+- `tasklist_lock` is not 2,048 bytes. The size field included alignment padding
+  up to the next symbol. The lock is about 64 bytes, and on one core there is
+  nothing to reclaim.
+- `irq_desc` is already minimal. NR_IRQS is 16, not 35: XCHAL_NUM_INTERRUPTS is
+  15 and CONFIG_PLATFORM_NR_IRQS is already 0. 16 entries of the 140-byte
+  struct is 2,240 bytes, sized to exactly this chip's interrupt lines.
+- `object_map` was SLUB debug, not slub. CONFIG_SLUB_DEBUG depends on SYSFS, so
+  turning SYSFS off dropped it silently: 4,096 of the 9,568 SYSFS saving was
+  this array.
+
+printk went further: 4 KB/128 descs at baseline, 1 KB/32, now 512 B/16 descs
+(512 + 1,408 of descriptors = 1,920, another 1,920 saved). That is the floor
+worth taking: about 16 messages at the ring's own 32-byte average, enough to
+watch a boot. One more halving buys 960 bytes and leaves 8 messages.
+
+The init stack is still 8,192 and still unapplied. What would justify 4 KB: fill
+init_thread_union with 0xA5 before first use, boot, and at the end of
+kernel_init print the offset of the last 0xA5 byte scanning down from the top,
+then repeat with a timer storm, a serial interrupt during printk and a faulting
+page to force the deepest paths. Under 2 KB peak with margin makes 4 KB
+defensible; over 3 KB does not. KERNEL_STACK_SHIFT 12 is the one-line change.
+
+What is left in drivers/, text: 272,006 total. tty 91,096 (serial 46,754, 8250
+23,506), base 72,049, of 49,515, clk 41,765, char 12,851, irqchip 1,044.
+clocksource, gpio and mtd build nothing. The 8250 driver is one port, no
+quirks, no DMA.
+
+`drivers/of` at 49,515 text is the one real hardware-description cost. Replacing
+it is code, not config: the platform registers its devices from the tree, so
+dropping OF means a static platform description that registers the same UART,
+timer and interrupt controller. Ceiling on the saving is about 49 KB, 3% of the
+window.
+
+    text        1,567,695  (1.50 MiB)  + .rodata 163,024 = 1,730,719
+    .data+.bss     71,576  of ~81,920, 10,344 spare
+
+Against the window: 682,143 bytes over. Against RAM: it fits, and one task
+needs about 9.6 KB, so it is within roughly 700 bytes of being able to create a
+single task, with nothing left for slab, dentries or inodes.
+
+#### The flash window is not fixed
+
+The 1 MiB window is bank-switched, not a hard limit. `Cache_Read_Enable(odd_even,
+mb_count)` maps any 1 MiB bank of the 4 MiB flash into 0x40200000 by writing
+bits in 0x3FF0000C, and Espressif's own loader runs two 1 MiB images from one
+chip that way. Sources: Richard Burton's decompilation
+(https://richard.burtons.org/2015/06/12/esp8266-cache_read_enable/) and the
+workaround write-up
+(https://richard.burtons.org/2015/06/11/memory-map-limitation-workaround/).
+
+So the 1.73 MB kernel could live in two banks with the window switched between
+them. The cost model is switches per second, not bytes per second: a switch is
+register writes plus a cache invalidate, not an SPI read. But the granularity
+is 1 MiB, not a page. There is no 4 KB demand paging; the kernel has to be laid
+out in banks, with the switch routine and the cross-bank trampolines resident in
+IRAM, which is 32 KB and already tight. RAM for the mapping itself is close to
+zero, because the map is the linker layout rather than a page table.
+
+That makes the flash wall a linker-layout and calling-convention project, and
+the only path that runs 1.73 MB of kernel in a 1 MiB window. It is also the
+largest single piece of work in this effort, and it still lands on a kernel that
+cannot afford its first task by about 700 bytes. Both are true; the window is
+not a hardware wall, and nothing here says the kernel will boot when it is
+solved.
+
 ## 2. uARM8266, ARM emulator running Ubuntu 9: builds, cannot boot
 
 Builds clean with arduino-cli and esp8266 core 3.1.2 once `cpu.h` is fixed to

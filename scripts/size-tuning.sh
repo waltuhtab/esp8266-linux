@@ -29,3 +29,12 @@ sed -i 's/^_DEFINE_PRINTKRB(printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS
 	--disable SYSFS --disable KERNFS \
 	--disable INPUT --disable SERIO --disable HID_SUPPORT --disable USB_SUPPORT \
 	--disable HW_RANDOM --disable HWMON --disable GPIOLIB_LEGACY
+
+# Group 6 - code that serves a disk, symbols or userspace conveniences
+./scripts/config --file "$O/.config" \
+	--disable BLOCK --disable KALLSYMS --disable AIO --disable EVENTFD \
+	--disable SIGNALFD --disable TIMERFD --disable EPOLL --disable FUTEX
+
+# Group 7 - printk ring to 512 B / 16 descs (the two consumers, see group 4)
+sed -i 's/^#define __LOG_BUF_LEN (1 << 10)$/#define __LOG_BUF_LEN (1 << 9)/' kernel/printk/printk.c
+sed -i 's/^_DEFINE_PRINTKRB(printk_rb_static, 10 - PRB_AVGBITS,$/_DEFINE_PRINTKRB(printk_rb_static, 9 - PRB_AVGBITS,/' kernel/printk/printk.c

@@ -247,6 +247,99 @@ cannot afford its first task by about 700 bytes. Both are true; the window is
 not a hardware wall, and nothing here says the kernel will boot when it is
 solved.
 
+### The 4 KB stack build, the bank layout, and what a flashable image still needs
+
+#### The stack test, built and instrumented in one image
+
+KERNEL_STACK_SHIFT 12 with the watermark probe in the same build:
+
+    .data 43,104   (-4,096, exactly the init stack)
+    .bss  24,376
+    RAM   67,480   of ~81,920, 14,440 spare
+    text  1,567,823
+
+The probe paints init_thread_union with 0xA5 from the bottom of the stack up to
+1 KB below the current frame in start_kernel, and in kernel_init scans up from
+the bottom for the first non-0xA5 byte and prints
+`stack watermark: peak N of 4096 bytes, M left`. One boot of that image answers
+the question, and if the peak comes back above about 3 KB the 4 KB stack is
+wrong and the print says so.
+
+The catch, and it is the honest one: there is nothing to flash it to yet. The
+image is an ELF for the XTFPGA platform. It has no ESP8266 boot header, no
+cache setup and no initramfs, so the watermark cannot be collected until the
+platform port below exists. The instrumentation is not wasted, it is waiting on
+the port.
+
+#### Bank layout design
+
+Constraints, from the chip: one 1 MiB window at 0x40200000, bank-switched in
+1 MiB units by Cache_Read_Enable(odd_even, mb_count) writing bits 16-18 of
+0x3FF0000C. Four banks on a 4 MB part. IRAM is 32 KB at 0x40100000 and is the
+only memory that executes regardless of which bank is mapped. ROM is always
+present.
+
+Residency rule: everything that runs while the window changes must be in IRAM or
+ROM. That is the switch routine, the trampolines, and the interrupt entry path,
+and interrupts have to be off across a switch because an ISR taken between the
+bank write and the jump lands in the wrong bank.
+
+The cost model is the thing that decides whether this works. A switch is a few
+register writes plus a cache invalidate, so the switch itself is microseconds.
+The cache refill is not: the window is served by the flash cache, and after an
+invalidate the next code fetched comes off SPI at 40 MHz. A 16 KB refill at that
+rate is about 4 ms. So a bank switch costs milliseconds of cold cache, not a
+cycle count, and a design that switches on every call boundary would spend most
+of its time refilling.
+
+Which gives the only tractable shape: not paging, and not two equal banks with
+trampolines everywhere, but a resident hot set in bank 0 and cold code overlaid
+from banks 1-3. The hot set has to be under 1 MiB including rodata. Today .text
+is 1,314,347 and .rodata 163,056, so the hot set is over the window by roughly
+430 KB before any cold code is moved out; getting under it means moving whole
+subsystems to overlay and proving they are cold. Cold code that is genuinely
+cold is init.text (87,420, freed after boot), probe and error paths, and drivers
+that are not on the boot path.
+
+How the linker script expresses it: `-ffunction-sections`, named output sections
+`.bank0`/`.bank1` with `AT()` load addresses at flash offsets, a symbol table of
+overlay entry points, and IRAM-resident stubs for each entry that switch, call,
+switch back. Nothing in the kernel's current linker script does this; it is new
+machinery, and it has to be tested with the port that does not exist yet.
+
+#### What stands between this build and a flashable image
+
+Everything, and the platform port is the bigger half. XTFPGA is the only
+mainline Xtensa platform with XIP, and it is an FPGA board with a UART, an
+interrupt controller and a timer that this chip does not have in the same shape.
+An ESP8266 platform needs:
+
+- boot ROM handoff: the ROM loads a header at flash offset 0 (magic 0xE9, block
+  count, entry point, checksummed blocks) into IRAM and jumps. A stub of a few
+  hundred bytes that sets the cache window, then jumps into XIP text.
+- image header and flash layout: writing the ELF into that header format, and a
+  flash command at the right offset.
+- cache setup: Cache_Read_Enable for the window, and the i-cache/d-cache
+  enable sequence the SDK does before user code runs.
+- UART: the 8250-compatible block at 0x60000000 with the chip's own clock
+  divider register. Needs a platform device, a clock, and the divider set
+  before printk works, so it is the first thing that must work.
+- interrupt controller: the ESP8266 interrupt matrix registers, an irqchip
+  driver that maps peripheral sources onto the 15 core interrupt levels.
+- timer: FRC1/FRC2 for the clock event and the CPU cycle counter for the clock
+  source, which is a clocksource and clockevent driver.
+- static platform description to replace the device tree, or keep OF and ship a
+  DTB.
+- an initramfs or an init to run, and with 14,440 bytes spare there is no room
+  for one in RAM.
+
+Realistic size: 1,200 to 1,500 lines of new kernel code across five small
+drivers plus a boot stub, and a linker script change. That is weeks of work for
+someone who knows the chip, done over serial with no debugger, and it is larger
+than the bank layout. The bank layout also cannot be tested before the port
+exists, so the order is port first, then banks, then the stack number, which
+means the stack number arrives last even though it is the smallest change.
+
 ## 2. uARM8266, ARM emulator running Ubuntu 9: builds, cannot boot
 
 Builds clean with arduino-cli and esp8266 core 3.1.2 once `cpu.h` is fixed to

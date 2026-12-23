@@ -1,0 +1,51 @@
+diff --git a/arch/xtensa/include/asm/kmem_layout.h b/arch/xtensa/include/asm/kmem_layout.h
+index 6949724..a3fc443 100644
+--- a/arch/xtensa/include/asm/kmem_layout.h
++++ b/arch/xtensa/include/asm/kmem_layout.h
+@@ -95,7 +95,7 @@ static inline unsigned long xtensa_get_kio_paddr(void)
+ /* KERNEL_STACK definition */
+ 
+ #ifndef CONFIG_KASAN
+-#define KERNEL_STACK_SHIFT	13
++#define KERNEL_STACK_SHIFT	12
+ #else
+ #define KERNEL_STACK_SHIFT	15
+ #endif
+diff --git a/init/main.c b/init/main.c
+index eebf354..ea0a2b2 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -1019,6 +1019,14 @@ void start_kernel(void)
+ 	boot_cpu_init();
+ 	page_address_init();
+ 	pr_notice("%s", linux_banner);
++	/* ESP8266 stack watermark probe: paint what is below the current frame. */
++	{
++		extern union thread_union init_thread_union;
++		unsigned long sp = (unsigned long)__builtin_frame_address(0);
++		unsigned long base = (unsigned long)&init_thread_union;
++		if (sp > base + 1024)
++			memset((void *)base, 0xA5, sp - 1024 - base);
++	}
+ 
+ 	setup_arch(&command_line);
+ 	mm_core_init_early();
+@@ -1632,6 +1640,18 @@ static int __ref kernel_init(void *unused)
+ 			return 0;
+ 	}
+ 
++	/* ESP8266 stack watermark report */
++	{
++		extern union thread_union init_thread_union;
++		unsigned char *wp = (unsigned char *)&init_thread_union;
++		unsigned char *wtop = wp + THREAD_SIZE;
++		unsigned long peak;
++		while (wp < wtop && *wp == 0xA5)
++			wp++;
++		peak = (unsigned long)(wtop - wp);
++		pr_info("stack watermark: peak %lu of %d bytes, %lu left\n",
++			peak, THREAD_SIZE, THREAD_SIZE - peak);
++	}
+ 	if (!try_to_run_init_process("/sbin/init") ||
+ 	    !try_to_run_init_process("/etc/init") ||
+ 	    !try_to_run_init_process("/bin/init") ||

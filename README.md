@@ -165,6 +165,30 @@ config sector alone) or erase_flash first to force a fresh prompt.
 v0.2 shipped with the upstream author's own SSID and password compiled in and is
 superseded by v0.3.
 
+### Serial baud: why v0.3 printed garbage
+
+v0.3 switched the CPU to 160 MHz with a raw register poke plus
+`ets_update_cpu_frequency(160)`, then computed the UART divider as
+160000000/9600. The register poke does not move the clock the way the SDK
+expects, and `ets_update_cpu_frequency` only updates bookkeeping, so the chip
+was still at the SDK's default 80 MHz while the divider assumed 160. The UART
+therefore ran at 4800 and a terminal at 9600 saw noise.
+
+v0.3.1 fixes it: `system_update_cpu_freq(160)` (the SDK call, which moves the
+clock and keeps its bookkeeping in step), then the divider computed from
+`system_get_cpu_freq()` rather than a hardcoded number. It also prints a
+labelled line at 115200, 74880, 4800 and 9600 in turn, so whichever rate the
+terminal is set to, one line is readable and names the rate that works:
+
+    [cpm8266] readable at 115200
+    [cpm8266] readable at 74880
+    [cpm8266] readable at 4800
+    [cpm8266] readable at 9600 (cpu 160 MHz)
+
+The serial (NOSDK) build never had this problem because it autobauds: InitUart()
+followed by AutoBaud(), which measures the first keystroke and sets the divider
+from it, so it locks onto whatever rate the terminal uses.
+
 ## Build
 
 `scripts/build.sh` reproduces the native-Linux build (Phase 1 above):

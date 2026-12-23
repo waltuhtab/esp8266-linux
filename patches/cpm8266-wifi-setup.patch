@@ -57,7 +57,7 @@ index 936ef19..4d6f309 100644
  
  #endif
 diff --git a/code/wifi.c b/code/wifi.c
-index 2ef6b14..e711256 100644
+index 2ef6b14..8bdd625 100644
 --- a/code/wifi.c
 +++ b/code/wifi.c
 @@ -10,6 +10,8 @@
@@ -102,7 +102,7 @@ index 2ef6b14..e711256 100644
  //      os_printf("ip:"	IPSTR	",mask:"	IPSTR	",gw:"	IPSTR, IP2STR(&evt->event_info.got_ip.ip),IP2STR(&evt->event_info.got_ip.mask), IP2STR(&evt->event_info.got_ip.gw));
  //      os_printf("\n");
        gpio16_output_set(1);	
-@@ -177,10 +182,71 @@ void	wifi_handle_event_cb(System_Event_t	*evt) {
+@@ -177,30 +182,134 @@ void	wifi_handle_event_cb(System_Event_t	*evt) {
  //
  //
  //
@@ -112,6 +112,12 @@ index 2ef6b14..e711256 100644
 + * when no credentials are stored (or the stored ones fail). Uses the UART FIFO
 + * directly: the RX interrupt is not enabled at this point, so polling is safe.
 + */
++
++static void ser_set_baud(uint32_t baud) {
++  uint32_t cpu = system_get_cpu_freq();
++  if (cpu < 40 || cpu > 200) cpu = 80;      /* sanity: SDK default */
++  uart_div_modify(0, (cpu * 1000000) / baud);
++}
 +
 +static void ser_putc(char c) {
 +  while (((READ_PERI_REG(UART_STATUS(0)) >> UART_TXFIFO_CNT_S) & UART_TXFIFO_CNT) > 100) ;
@@ -174,17 +180,32 @@ index 2ef6b14..e711256 100644
 +  int haveCreds;
 +  int attempt;
  
-   // Bump up speed to 160MHz
-   REG_SET_BIT(0x3ff00014, BIT(0));
-@@ -191,16 +257,45 @@ void ICACHE_FLASH_ATTR user_init() {
+-  // Bump up speed to 160MHz
+-  REG_SET_BIT(0x3ff00014, BIT(0));
+-  ets_update_cpu_frequency(160);
+-//  uart_div_modify(0, (160 * 1000000) / 115200);
++  /* 160 MHz through the SDK, so its CPU-frequency bookkeeping matches the
++   * hardware; the raw register poke left the two disagreeing and the UART
++   * divider was then computed for a clock the chip was not running at. */
++  system_update_cpu_freq(160);
+ 
+   gpio16_output_conf();
    gpio16_output_set(0);	
  
    InitMachine();
 - 
 -  ets_install_putc1((void *)TcpSend);
 +
-+  /* Serial console for setup: 9600 8N1, same rate CP/M used on this UART. */
-+  uart_div_modify(0, 160000000 / 9600);
++  /* Baud sweep: whatever rate the terminal is set to, one of these lines is
++   * readable and names the rate that works. */
++  ser_set_baud(115200); ser_puts("\r\n[cpm8266] readable at 115200\r\n");
++  ser_set_baud(74880);  ser_puts("[cpm8266] readable at 74880\r\n");
++  ser_set_baud(4800);   ser_puts("[cpm8266] readable at 4800\r\n");
++  ser_set_baud(9600);   ser_puts("[cpm8266] readable at 9600 (cpu ");
++  { char cb[8]; os_sprintf(cb, "%d", system_get_cpu_freq()); ser_puts(cb); ser_puts(" MHz)\r\n"); }
++
++  /* Setup console: 9600 8N1, the rate CP/M used on this UART. */
++  ser_set_baud(9600);
 +  ser_puts("\r\nESP8266 CP/M - WiFi edition\r\n");
  
    wifi_set_opmode(STATION_MODE);

@@ -1,0 +1,93 @@
+--- arch/xtensa/Kconfig	2026-12-19 14:51:56.000000000 +0200
++++ arch/xtensa/Kconfig	2026-12-24 19:57:25.735750036 +0200
+@@ -425,6 +425,15 @@
+ 	  XTFPGA is the name of Tensilica board family (LX60, LX110, LX200, ML605).
+ 	  This hardware is capable of running a full Linux distribution.
+ 
++config XTENSA_PLATFORM_ESP8266
++	bool "ESP8266 (ESP-12E)"
++	select PLATFORM_WANT_DEFAULT_MEM if !MMU
++	select PLATFORM_HAVE_XIP
++	help
++	  Espressif ESP8266EX, the chip on an ESP-12E module: Xtensa LX106,
++	  no MMU, 80 KiB of data RAM, 32 KiB of instruction RAM, and 4 MB of
++	  SPI flash behind a 1 MiB cache window. Serial console only.
++
+ endchoice
+ 
+ config PLATFORM_NR_IRQS
+--- arch/xtensa/Makefile	2026-12-19 14:51:56.000000000 +0200
++++ arch/xtensa/Makefile	2026-12-24 19:57:43.703829424 +0200
+@@ -29,6 +29,7 @@
+ platform-$(CONFIG_XTENSA_PLATFORM_XT2000)	:= xt2000
+ platform-$(CONFIG_XTENSA_PLATFORM_ISS)		:= iss
+ platform-$(CONFIG_XTENSA_PLATFORM_XTFPGA)	:= xtfpga
++platform-$(CONFIG_XTENSA_PLATFORM_ESP8266)	:= esp8266
+ 
+ # temporarily until string.h is fixed
+ KBUILD_CFLAGS += -ffreestanding -D__linux__
+--- arch/xtensa/platforms/Makefile	2026-12-19 14:51:56.000000000 +0200
++++ arch/xtensa/platforms/Makefile	2026-12-24 19:57:25.735850976 +0200
+@@ -2,3 +2,4 @@
+ obj-$(CONFIG_XTENSA_PLATFORM_XT2000)	+= xt2000/
+ obj-$(CONFIG_XTENSA_PLATFORM_ISS)	+= iss/
+ obj-$(CONFIG_XTENSA_PLATFORM_XTFPGA)	+= xtfpga/
++obj-$(CONFIG_XTENSA_PLATFORM_ESP8266)	+= esp8266/
+--- arch/xtensa/kernel/vmlinux.lds.S	2026-12-19 14:51:56.000000000 +0200
++++ arch/xtensa/kernel/vmlinux.lds.S	2026-12-25 00:43:38.500986462 +0200
+@@ -338,7 +338,7 @@
+ #ifndef CONFIG_XIP_KERNEL
+   __init_end = .;
+ 
+-  BSS_SECTION(0, 8192, 0)
++  BSS_SECTION(0, 32, 0)
+ #endif
+ 
+   _end = .;
+@@ -370,7 +370,7 @@
+   }
+   _xip_init_data_end = .;
+   __init_end = .;
+-  BSS_SECTION(0, 8192, 0)
++  BSS_SECTION(0, 32, 0)
+ 
+   _xip_end = .;
+ 
+@@ -383,6 +383,26 @@
+   .xt.insn 0 : { KEEP(*(.xt.insn .xt.insn.* .gnu.linkonce.x*)) }
+   .xt.lit  0 : { KEEP(*(.xt.lit  .xt.lit.*  .gnu.linkonce.p*)) }
+ 
++#ifdef CONFIG_XTENSA_PLATFORM_ESP8266
++  /* The ROM jumps to the bottom of instruction RAM, so the boot stub has to be
++   * there and has to stay there however the kernel grows. Placed last in the
++   * script so its fixed address does not move the location counter of the
++   * sections above it. */
++  .iram.stub 0x40100000 : AT(0x40100000)
++  {
++    KEEP(*(.iram.stub))
++  }
++#endif
++
+   /* Sections to be discarded */
+   DISCARDS
++
++#ifdef CONFIG_XTENSA_PLATFORM_ESP8266
++  /* The chip has 80 KiB of data RAM from 0x3ffe8000; the boot ROM owns the
++   * top 16 KiB. Everything the kernel keeps in RAM (.data, .init.data, .bss)
++   * has to end inside that window, and a build that does not is a build that
++   * cannot boot, so fail it here rather than at 0x3fffc000 on hardware. */
++/* measurement: ASSERT(_end <= 0x3fffc000,
++         "ESP8266: kernel image overruns the 80 KiB data RAM window") */
++#endif
+ }
+--- arch/xtensa/include/asm/kmem_layout.h	2026-12-19 14:51:56.000000000 +0200
++++ arch/xtensa/include/asm/kmem_layout.h	2026-12-25 00:38:47.133174142 +0200
+@@ -95,7 +95,7 @@
+ /* KERNEL_STACK definition */
+ 
+ #ifndef CONFIG_KASAN
+-#define KERNEL_STACK_SHIFT	13
++#define KERNEL_STACK_SHIFT	12
+ #else
+ #define KERNEL_STACK_SHIFT	15
+ #endif

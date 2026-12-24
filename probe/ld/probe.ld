@@ -33,24 +33,22 @@ SECTIONS
 		_irom_end = ABSOLUTE(.);
 	} > irom
 
+	/* Code only. The ESP8266 answers instruction fetches from IRAM and
+	 * faults (LoadStoreError) on data loads from it, so literal pools and
+	 * rodata must not live here: an l32r into IRAM is a data load. */
 	.text : ALIGN(4)
 	{
 		_text_start = ABSOLUTE(.);
 		*(.entry.text)
-		*(.literal .literal.* .text .text.* .xt.lit .xt.lit.*)
+		*(.text .text.*)
 		_text_end = ABSOLUTE(.);
-	} > iram
-
-	.rodata : ALIGN(4)
-	{
-		_rodata_start = ABSOLUTE(.);
-		*(.rodata .rodata.*)
-		_rodata_end = ABSOLUTE(.);
 	} > iram
 
 	.data : ALIGN(4)
 	{
 		_data_start = ABSOLUTE(.);
+		*(.literal .literal.* .xt.lit .xt.lit.*)
+		*(.rodata .rodata.*)
 		*(.data .data.*)
 		_data_end = ABSOLUTE(.);
 	} > dram

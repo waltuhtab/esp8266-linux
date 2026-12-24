@@ -14,7 +14,7 @@ export XTENSA_GNU_CONFIG=${XTENSA_GNU_CONFIG:-$TC/lib/xtensa_esp8266.so}
 ESPTOOL=${ESPTOOL:-python3 -m esptool}
 
 mkdir -p probe/out
-$CROSS"gcc" -Os -mlongcalls -mtext-section-literals \
+$CROSS"gcc" -Os -mlongcalls  \
 	-nostdlib -ffreestanding -fno-builtin -Wl,--gc-sections \
 	-Wl,-T,probe/ld/probe.ld -o probe/out/probe.elf probe/probe.c
 

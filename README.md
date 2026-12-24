@@ -506,3 +506,23 @@ and XTENSA_GNU_CONFIG pointing at its esp8266 dynconfig.
     configs/    lx106_defconfig, .resolved, .min (the stripped config)
     patches/    arch/xtensa/variants/lx106 headers, size-tuning.patch
     scripts/    build.sh, build-wifi.sh, size-tuning.sh
+
+## 6. The platform port, Dec 24
+
+`arch/xtensa/platforms/esp8266/` now exists: static address map, a UART0 console
+(the chip's UART is not 16550 compatible, so it is a small polled driver rather
+than serial8250), restart, fixed 80 MHz ccount. `configs/esp8266_defconfig`
+builds it, and `kernel/vmlinux.lds.S` asserts at link time that the image ends
+below 0x3fffc000, so a build that cannot fit fails the link instead of the board.
+
+    .text      0x40200000   flash cache window, executed in place
+    vectors    0x40100410   instruction RAM
+    .data      0x3ffe8000   data RAM
+
+It does not fit yet: 107,827 bytes of data+bss against 81,920. The cut campaign
+is the next piece and `STATUS.md` keeps the scoreboard.
+
+`probe/` is a 4.1 KB image that answers the questions the port depends on, in
+order: ROM handoff, UART at three rates, cache window mapping at 0x40200000,
+execution from flash, writable DRAM extent, and whether the 32 KiB of instruction
+RAM answers data loads and stores. Flash it at 0x0, console 115200.

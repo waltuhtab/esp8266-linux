@@ -1,0 +1,49 @@
+# Where this stands, Dec 24 2026
+
+## Built and checkable today
+
+- Linux 7.3.10 builds for the chip: ARCH=xtensa, no-MMU, XIP, call0, `lx106`
+  variant, `CONFIG_XTENSA_PLATFORM_ESP8266` (new), toolchain
+  xtensa-esp-elf 16.2.0 with the esp8266 dynconfig.
+- The new platform layer is `arch/xtensa/platforms/esp8266/`: static address
+  map, UART0 console (the ESP8266 UART is not 16550 compatible, so it is a
+  small polled driver, not serial8250), restart handler, fixed 80 MHz ccount.
+- Link layout of a `CONFIG_XTENSA_PLATFORM_ESP8266` kernel:
+
+      .text        0x40200000   flash cache window, executed in place
+      vectors      0x40100410   instruction RAM
+      .data        0x3ffe8000   data RAM
+      .bss         ...          data RAM
+      ASSERT at link time: the image must end below 0x3fffc000 (80 KiB window)
+
+- A boot probe image (`probe/`, 4.1 KB) that answers, in one flash, whether the
+  ROM hands over, whether UART0 transmits at 74880/115200/9600, whether the
+  cache maps the image window at 0x40200000, whether code executes from flash,
+  how much DRAM is writable, and whether IRAM answers data loads and stores.
+
+## Measured, not estimated
+
+    baseline config      .data 84,800  .bss 48,776   = 133,576 B  (130.4 KiB)
+    text + rodata        2,330,371 + 485,328         = 2.75 MB
+    platform config      data+bss 107,827 B          = over by 26 KB
+    first cut pass       data+bss  96,336 B          = over by 14,416 B
+                         (procfs, tmpfs, devtmpfs, romfs, initramfs, flat
+                          loader and multiuser off; text 1,507,481 -> 1,292,025)
+    fully cut            data+bss  71,576 B          = 10,344 B spare
+    one task             8 KiB stack + ~1.6 KiB task_struct
+
+Usable data RAM is 81,920 B. A kernel with a shell and a flash filesystem needs
+roughly 5-15 KiB more than the chip has, even after every cut that does not
+delete a subsystem. The open question that could move that is whether the 32 KiB
+of instruction RAM can hold data; the probe tests it.
+
+## Next, in order
+
+1. Flash the probe; the last lines say which stage failed if one does.
+2. Cut the config to fit under the link-time ASSERT, and record each cut.
+3. ROM boot stub (cache enable, stack, jump to `_start`) and an image packer
+   from vmlinux to the ESP8266 image format.
+4. UART RX interrupts through the interrupt matrix, then a tty and a shell.
+5. Editions: net / bare bones / offline. The WiFi stack costs about 32 KiB of
+   the 80 on this chip, measured in the CP/M work, so the net edition is
+   unlikely to fit beside a kernel.

@@ -55,6 +55,37 @@ movi/slli/addmi, no strings, no tables, no calls, zero l32r in the
 disassembly, progress as single characters (A handoff, C cache, E9 header byte,
 X/x XIP, D1 DRAM, I1 IRAM last, > echo).
 
+## What the board has now answered (Dec 24, evening)
+
+Four probes went to hardware and the chip has settled the questions that mattered:
+
+- ROM handoff works. The ROM loads our IRAM segment and jumps to it; UART0
+  transmits at the 74880 the ROM leaves it on.
+- The ROM's `Cache_Read_Enable` at 0x40004678 is a dead end on this chip: it
+  hangs with no exception. The decompiled sequence, written out directly,
+  works: SPI idle, unmap (SPI control 0x60000208 bit 17), cache flush,
+  wait empty, map, bank bits 16-18, odd/even bits 24-25, bit 26, icache blocks
+  (0x3ff00024 bits 3-4), final idle. That sequence is now proven on the board
+  and belongs in the kernel's boot stub.
+- Execution from flash through the cache works. XIP is real on this chip.
+- IRAM is instruction memory only. A store there raises StoreProhibited (29);
+  a load raises LoadStoreError (3). The 32 KiB is not data memory, so the
+  80 KiB of DRAM is the whole budget.
+- DRAM at 0x3fff0000 is writable, and reads from the unmapped flash window
+  return 0 rather than faulting.
+
+Consequences for the port, all of them now constraints rather than guesses:
+
+- IRAM-resident code must be literal-free: no literal pools, no strings, no
+  tables. l32r cannot reach DRAM from IRAM either (different 256 KiB window),
+  so the exception vectors have to be trampolines that build a DRAM address
+  with movi/slli, load a handler pointer from a DRAM table and jump through it.
+- The kernel currently builds everything with -mtext-section-literals, so its
+  vectors would carry literals into IRAM and fault on the first exception.
+  That has to be fixed before the first boot attempt.
+- Image layout: flash segment at flash offset 0x1000 for text and rodata,
+  data segment at 0x3ffe8000, IRAM stub segment at 0x40100000, in that order.
+
 ## Next, in order
 
 1. Flash the probe; the last lines say which stage failed if one does.

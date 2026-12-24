@@ -37,6 +37,24 @@ roughly 5-15 KiB more than the chip has, even after every cut that does not
 delete a subsystem. The open question that could move that is whether the 32 KiB
 of instruction RAM can hold data; the probe tests it.
 
+## Probe rev 1 failed on hardware, and what it proved
+
+Rev 1 crashed: cause 3 (LoadStoreError), epc1 0x40001f1c in the mask ROM,
+excvaddr 0x40100370, repeating. That address is inside rev 1's own .rodata,
+which its linker script placed in IRAM: a ROM routine reading a byte of a
+format string out of instruction RAM, refused by the core.
+
+So data loads from IRAM are refused. The 32 KiB of IRAM is not data memory, the
+80 KiB of DRAM is the whole budget, and the ceiling question is answered in the
+negative. It also constrains the port: l32r can only reach literals inside the
+same 256 KiB window as the code, so IRAM-resident code cannot take literals from
+DRAM either. The ROM stub and the exception vectors have to be literal-free.
+
+Rev 2 (`probe/v2`) is exactly that: pure assembly, every constant from
+movi/slli/addmi, no strings, no tables, no calls, zero l32r in the
+disassembly, progress as single characters (A handoff, C cache, E9 header byte,
+X/x XIP, D1 DRAM, I1 IRAM last, > echo).
+
 ## Next, in order
 
 1. Flash the probe; the last lines say which stage failed if one does.

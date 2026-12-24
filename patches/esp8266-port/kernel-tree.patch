@@ -34,7 +34,7 @@
  obj-$(CONFIG_XTENSA_PLATFORM_XTFPGA)	+= xtfpga/
 +obj-$(CONFIG_XTENSA_PLATFORM_ESP8266)	+= esp8266/
 --- arch/xtensa/kernel/vmlinux.lds.S	2026-12-19 14:51:56.000000000 +0200
-+++ arch/xtensa/kernel/vmlinux.lds.S	2026-12-25 00:43:38.500986462 +0200
++++ arch/xtensa/kernel/vmlinux.lds.S	2026-12-25 00:50:36.193737954 +0200
 @@ -338,7 +338,7 @@
  #ifndef CONFIG_XIP_KERNEL
    __init_end = .;
@@ -76,8 +76,8 @@
 +   * top 16 KiB. Everything the kernel keeps in RAM (.data, .init.data, .bss)
 +   * has to end inside that window, and a build that does not is a build that
 +   * cannot boot, so fail it here rather than at 0x3fffc000 on hardware. */
-+/* measurement: ASSERT(_end <= 0x3fffc000,
-+         "ESP8266: kernel image overruns the 80 KiB data RAM window") */
++  ASSERT(__bss_stop <= 0x3fffc000,
++         "ESP8266: kernel RAM image overruns the 80 KiB data RAM window")
 +#endif
  }
 --- arch/xtensa/include/asm/kmem_layout.h	2026-12-19 14:51:56.000000000 +0200

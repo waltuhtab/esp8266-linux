@@ -1,33 +1,122 @@
 #!/usr/bin/env python3
 """Build a flashable ESP8266 image from the kernel's vmlinux ELF.
 
-esptool already knows the ESP8266 image format, so this uses it for the
-segments and the checksum and only fixes the one thing it cannot know: the
-entry point. esptool takes the entry from the ELF header, which is _start in
-the flash window, but the mask ROM cannot jump there because nothing is mapped
-yet. The ROM has to enter the stub at the bottom of instruction RAM, and the
-stub maps the window and jumps to _start.
+The image format (ESP8266 "v1") is:
+
+    0x00  magic 0xE9
+    0x01  number of RAM segments in this part
+    0x02  flash mode   (3 = DOUT)
+    0x03  flash size / frequency (0x4F = 4 MiB, 80 MHz)
+    0x04  entry address, little endian
+    ...   per segment: load address (4), length (4), bytes
+    ...   checksum: XOR of every segment byte, starting from 0xEF
+    0x1000  the flash-resident part, mapped at 0x40200000
+
+The mask ROM loads the RAM segments and jumps to the entry address. This script
+writes the entry as the boot stub in IRAM, not the kernel's own entry point:
+nothing is mapped yet when the ROM jumps, and the kernel lives in the flash
+window, so the stub maps it first.
+
+Segments are taken from the ELF's program headers by load address:
+  in 0x3ffe8000..0x40000000   data RAM    -> RAM segment
+  in 0x40100000..0x40108000   instruction RAM -> RAM segment
+  at or above 0x40200000      flash       -> written from file offset 0x1000
+The kernel's .data has its load address in flash (XIP), so it arrives as part
+of the flash blob and the kernel copies it to RAM itself during early boot.
 
 Usage: mkimage.py VMLINUX OUT.bin [--entry 0x40100000]
 """
 
 import argparse
 import struct
-import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
-ESP8266_FLASH_WINDOW = 0x40200000
+FLASH_BASE = 0x40200000
+IRAM_BASE = 0x40100000
+IRAM_END = 0x40108000
+DRAM_BASE = 0x3FFE8000
+DRAM_END = 0x40000000
+IROM_FILE_OFFSET = 0x1000
+
+MAGIC = 0xE9
+FLASH_MODE_DOUT = 3
+FLASH_SIZE_4MB_80MHZ = 0x4F
 
 
-def elf_entry(path):
+def read_elf(path):
     with open(path, "rb") as f:
-        ident = f.read(16)
-        if ident[:4] != b"\x7fELF" or ident[4] != 1 or ident[5] != 1:
-            sys.exit(f"{path}: not a 32-bit little-endian ELF")
-        f.seek(24)
-        return struct.unpack("<I", f.read(4))[0]
+        data = f.read()
+
+    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        sys.exit(f"{path}: not a 32-bit little-endian ELF")
+    e_entry = struct.unpack_from("<I", data, 24)[0]
+    e_phoff = struct.unpack_from("<I", data, 28)[0]
+    e_phentsize = struct.unpack_from("<H", data, 42)[0]
+    e_phnum = struct.unpack_from("<H", data, 44)[0]
+
+    segments = []
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        p_type, p_offset, p_vaddr, p_paddr, p_filesz = struct.unpack_from(
+            "<IIIII", data, off)
+        if p_type != 1 or p_filesz == 0:   # PT_LOAD with contents only
+            continue
+        segments.append((p_paddr, p_vaddr, p_filesz, data[p_offset:p_offset + p_filesz]))
+    return e_entry, segments
+
+
+def build_image(vmlinux, entry):
+    elf_entry, segments = read_elf(vmlinux)
+
+    ram = []
+    flash = {}
+    for paddr, vaddr, size, blob in segments:
+        if DRAM_BASE <= paddr < DRAM_END or IRAM_BASE <= paddr < IRAM_END:
+            ram.append((paddr, blob))
+        elif paddr >= FLASH_BASE:
+            for i, byte in enumerate(blob):
+                flash[paddr + i] = byte
+        else:
+            sys.exit(f"segment at 0x{paddr:08x} is in no known window")
+
+    if not ram:
+        sys.exit("no RAM segment: the boot stub is missing from the ELF")
+    ram.sort()
+
+    head = bytearray()
+    head += bytes([MAGIC, len(ram), FLASH_MODE_DOUT, FLASH_SIZE_4MB_80MHZ])
+    head += struct.pack("<I", entry)
+    checksum = 0xEF
+    for addr, blob in ram:
+        head += struct.pack("<II", addr, len(blob))
+        head += blob
+        for byte in blob:
+            checksum ^= byte
+    head.append(checksum)
+
+    if len(head) > IROM_FILE_OFFSET:
+        sys.exit("RAM segments overrun the 0x1000 flash offset of the mapped part")
+
+    image = bytearray(head)
+    image += b"\xff" * (IROM_FILE_OFFSET - len(image))
+
+    if not flash:
+        sys.exit("no flash-resident segment: the kernel has no text")
+    first = min(flash)
+    last = max(flash)
+    if first != FLASH_BASE:
+        sys.exit(f"flash segment starts at 0x{first:08x}, not 0x{FLASH_BASE:08x}")
+    image += bytes(flash.get(a, 0xFF) for a in range(first, last + 1))
+
+    print(f"ELF entry point     : 0x{elf_entry:08x} (the stub jumps here itself)")
+    print(f"ROM entry point     : 0x{entry:08x}")
+    print(f"RAM segments        : " + ", ".join(f"0x{a:08x}+0x{len(b):x}" for a, b in ram))
+    print(f"flash part          : 0x{first:08x}..0x{last:08x} "
+          f"({last + 1 - first} bytes, window 1 MiB)")
+    if last + 1 - FLASH_BASE > 0x100000:
+        print("WARNING: flash part exceeds the 1 MiB cache window", file=sys.stderr)
+    print(f"image               : {len(image)} bytes")
+    return image
 
 
 def main():
@@ -36,48 +125,15 @@ def main():
     ap.add_argument("output")
     ap.add_argument("--entry", default="0x40100000",
                     help="address the ROM jumps to (the IRAM stub)")
-    ap.add_argument("--flash-mode", default="dout")
-    ap.add_argument("--flash-freq", default="80m")
-    ap.add_argument("--flash-size", default="4MB")
     args = ap.parse_args()
 
     entry = int(args.entry, 0)
-    if entry < 0x40000000 or entry >= ESP8266_FLASH_WINDOW:
-        sys.exit("entry must be in RAM (IRAM/ROM), not in the flash window")
+    if not (IRAM_BASE <= entry < IRAM_END):
+        sys.exit("entry must be inside instruction RAM")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        stem = str(Path(tmp) / "image")
-        cmd = [sys.executable, "-m", "esptool", "--chip", "esp8266",
-               "elf2image", "--flash-mode", args.flash_mode,
-               "--flash-freq", args.flash_freq,
-               "--flash-size", args.flash_size,
-               "-o", stem, args.vmlinux]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-
-        head = Path(stem + "0x00000.bin")
-        irom = Path(stem + "0x01000.bin")
-        if not head.exists() or not irom.exists():
-            sys.exit("esptool did not produce the expected two image parts")
-
-        head_bytes = bytearray(head.read_bytes())
-        if head_bytes[0] != 0xE9:
-            sys.exit(f"unexpected image magic 0x{head_bytes[0]:02x}")
-        if len(head_bytes) > 0x1000:
-            sys.exit("RAM segments overrun the 0x1000 flash offset of the irom part")
-
-        # The entry field sits at offset 4 of the 8-byte header and is not
-        # covered by the segment checksum, so it can be replaced here.
-        struct.pack_into("<I", head_bytes, 4, entry)
-
-        out = bytearray(head_bytes)
-        out.extend(b"\xff" * (0x1000 - len(out)))  # flash erased state
-        out.extend(irom.read_bytes())
-
-        Path(args.output).write_bytes(out)
-
-    print(f"vmlinux entry in ELF : 0x{elf_entry(args.vmlinux):08x}")
-    print(f"ROM entry (stub)      : 0x{entry:08x}")
-    print(f"image                 : {args.output} ({len(out)} bytes)")
+    image = build_image(args.vmlinux, entry)
+    with open(args.output, "wb") as f:
+        f.write(image)
     return 0
 
 

@@ -71,6 +71,9 @@
 #define ESP8266_IOMUX_U0RXD	0x14
 #define ESP8266_IOMUX_FUNC_MASK	(0x13u << 4)
 
+/* The CPU and the UART both run from the 80 MHz APB clock out of reset;
+ * nothing in this kernel changes that. */
+#define ESP8266_CPU_CLOCK	80000000
 #define ESP8266_UART_CLK	80000000
 #define ESP8266_CONSOLE_BAUD	115200
 

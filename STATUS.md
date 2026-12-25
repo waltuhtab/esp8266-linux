@@ -332,3 +332,35 @@ Board evidence, third flash (image 1e55f2d9, the one with no copy in the stub):
 - Image: stub segment 0x40100000 length 0x1b0 (ROM line says "len 432"),
   checksum 0x3f, sha256
   7a999f7d225005cf699f9d2c38ec724b31e6602d02090f694e06fb45b70193d6.
+
+## 2026-12-25 19:40 EET: the boot reaches printk and stops inside the store
+
+Board sequence so far, one flash at a time: S (flash mapped), the descriptor
+line reading correctly, J (jump), K U (kernel startup and data unpack), A
+(first C code, memory declared), 1-8 (start_kernel up to the banner print),
+then p q r inside printk and nothing after.
+
+So everything up to the banner works, and the stop is inside vprintk_store.
+
+Ruled out by reading the tree, not by guessing:
+- the scheduler clock: its read pointer is initialised to a jiffies reader at
+  compile time, so the first printk cannot jump through NULL. The platform
+  now registers its cycle counter as the scheduler clock in platform_init
+  anyway, because that is what this board should do.
+- per-cpu placement: printk_context lands at 0x3ffee3f0, in the data segment.
+  The .data..percpu section is empty on a single-core build, which is normal.
+- atomics: this core has no S32C1I, so cmpxchg uses the interrupt-disable
+  fallback.
+- printk_delay and the console lock are ruled out by the letters p q r.
+
+Diagnostic markers now in the tree, all temporary and all behind the ESP8266
+platform config:
+- stub: S, then the three descriptor words as hex, then J
+- head.S: K at the top of _startup, U after the data unpack
+- setup.c: A in platform_init, B and C around the console registration
+- init/main.c: digits 1-9 through the front of start_kernel
+- printk.c: p q r in vprintk_emit, u v w x in vprintk_store
+- traps.c: E in do_unhandled, so a fault can be told apart from a hang
+
+Next: the letter after r names the failing step; then fix that step, strip
+every marker, and hand over a clean image.

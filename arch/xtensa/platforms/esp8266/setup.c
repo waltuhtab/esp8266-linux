@@ -10,6 +10,10 @@
 
 #include <linux/init.h>
 #include <linux/memblock.h>
+#include <linux/io.h>
+#include <linux/sched_clock.h>
+
+#include <asm/timex.h>
 #include <linux/kernel.h>
 #include <linux/reboot.h>
 
@@ -17,6 +21,31 @@
 #include <platform/hardware.h>
 
 extern void esp8266_console_init(void);
+
+/*
+ * TEMPORARY diagnostics.
+ *
+ * A byte straight to the UART0 FIFO, so a stop in early startup is visible on
+ * the wire even though the console does not exist yet. The stub has already
+ * set the divisor to the console's 115200, so these are readable.
+ */
+/*
+ * The scheduler clock, which the kernel asks for a timestamp inside the very
+ * first printk. Nothing registers one before time_init(), and the scheduler
+ * clock's read function is a NULL pointer until something does, so that first
+ * printk jumps to address zero. This chip's counter is the CPU's own cycle
+ * counter, running at a fixed 80 MHz, so the platform registers it here, in
+ * init_arch, which is the earliest C code that runs.
+ */
+static u64 notrace esp8266_sched_clock_read(void)
+{
+	return get_ccount();
+}
+
+void esp8266_early_marker(char c)
+{
+	writel(c, (void __iomem *)ESP8266_UART0_PADDR + ESP8266_UART_FIFO);
+}
 extern void esp8266_uart_start_rx(void);
 extern int esp8266_console_chardev_init(void);
 
@@ -28,12 +57,21 @@ void __init platform_init(bp_tag_t *bp)
 	 * reserves the kernel image and its data out of this range afterwards,
 	 * so what is left for the allocator is the gap between the end of the
 	 * kernel's bss and the ROM's 16 KiB. */
+	extern unsigned long ccount_freq;
+
 	memblock_add(ESP8266_DRAM_START, ESP8266_DRAM_END - ESP8266_DRAM_START);
+
+	ccount_freq = ESP8266_CPU_CLOCK;
+	sched_clock_register(esp8266_sched_clock_read, 32, ccount_freq);
+
+	esp8266_early_marker('A');	/* init_arch reached, memory declared */
 }
 
 void __init platform_setup(char **cmdline)
 {
+	esp8266_early_marker('B');	/* setup_arch reached */
 	esp8266_console_init();
+	esp8266_early_marker('C');	/* console registered */
 }
 
 void platform_idle(void)

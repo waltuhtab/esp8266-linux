@@ -109,12 +109,12 @@ Consequences for the port, all of them now constraints rather than guesses:
 - Image: scripts/mkimage.py writes the ESP8266 v1 image from the ELF program
   headers (esptool's elf2image refuses this ELF: "Found 7 segments that could
   be irom0").
-- esptool 5.7.0 `image-info` reports "Checksum 0xff (invalid, calculated
-  0x5b)". Our own parse and the documented v1 layout put 0x5b immediately
-  after the stub segment at file offset 0x130, and the esptool-generated probe
-  images have the identical structure (1 RAM segment, checksum right after).
-  Treated as an esptool quirk until the ROM says otherwise; the ROM prints a
-  checksum error at boot if it disagrees.
+- Checksum placement, settled: the checksum byte is the LAST byte of a
+  16-byte block, not the first byte of the next one. esptool's writer seeks
+  `15 - pos % 16` before writing it (align_file_position), which is why every
+  image it produced passed. mkimage.py now pads the head the same way and
+  esptool 5.7.0 `image-info` reports "Checksum: 0x5b (valid)".
+  Image sha256 bb023582f907bfc73a2fe7f8a365586ca63615a8d179d8b2554c8d9f89d07868.
 
 Flash command used for every image so far (Windows, esptool installed with
 `pip install esptool`):

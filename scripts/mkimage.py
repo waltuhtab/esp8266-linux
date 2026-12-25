@@ -100,6 +100,11 @@ def build_image(vmlinux, entry):
         head += blob
         for byte in blob:
             checksum ^= byte
+    # The checksum byte is the last byte of a 16-byte block, not the first
+    # byte of the next one: esptool's own writer does this (align_file_position
+    # seeks 15 - pos % 16), and every image the ROM has accepted was written
+    # that way. esptool's image-info reads it back at the same place.
+    head += b"\x00" * (15 - (len(head) % 16))
     head.append(checksum)
 
     if len(head) > IROM_FILE_OFFSET:

@@ -42,9 +42,38 @@ static u64 notrace esp8266_sched_clock_read(void)
 	return get_ccount();
 }
 
+static void esp8266_marker_putc(void __iomem *fifo, char c)
+{
+	unsigned int count;
+
+	/* Wait for room. Without this the markers overwrite each other in the
+	 * 128-byte TX FIFO: the first image that printed eight hex digits per
+	 * marker lost the middle of its output that way. */
+	do {
+		count = (readl((void __iomem *)ESP8266_UART0_PADDR
+			       + ESP8266_UART_STATUS)
+			 >> ESP8266_UART_TXFIFO_S) & ESP8266_UART_TXFIFO_CNT;
+	} while (count > 100);
+
+	writel(c, fifo);
+}
+
 void esp8266_early_marker(char c)
 {
-	writel(c, (void __iomem *)ESP8266_UART0_PADDR + ESP8266_UART_FIFO);
+	void __iomem *fifo = (void __iomem *)ESP8266_UART0_PADDR + ESP8266_UART_FIFO;
+	unsigned long sp = (unsigned long)__builtin_frame_address(0);
+	int i;
+
+	esp8266_marker_putc(fifo, c);
+	/* The stack pointer in eight hex digits, so a stack problem shows up
+	 * as a number instead of a theory. The kernel stack sits at
+	 * 0x3ffe8000 and grows down from the top of its 4 KiB. */
+	for (i = 28; i >= 0; i -= 4) {
+		unsigned int nib = (sp >> i) & 0xf;
+
+		esp8266_marker_putc(fifo, nib < 10 ? '0' + nib : 'a' + nib - 10);
+	}
+	esp8266_marker_putc(fifo, ' ');
 }
 extern void esp8266_uart_start_rx(void);
 extern int esp8266_console_chardev_init(void);

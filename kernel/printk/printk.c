@@ -2108,7 +2108,9 @@ static u8 *__printk_recursion_counter(void)
 							\
 	typecheck(u8 *, recursion_ptr);			\
 	local_irq_save(flags);				\
+	EARLY_MARK('i');				\
 	(recursion_ptr) = __printk_recursion_counter();	\
+	EARLY_MARK('j');				\
 	if (*(recursion_ptr) > PRINTK_MAX_RECURSION) {	\
 		local_irq_restore(flags);		\
 		success = false;			\
@@ -2304,8 +2306,10 @@ int vprintk_store(int facility, int level,
 	 * timestamp with respect to the caller.
 	 */
 	ts_nsec = local_clock();
+	EARLY_MARK('a');
 
 	caller_id = printk_caller_id();
+	EARLY_MARK('b');
 
 	/*
 	 * The sprintf needs to come first since the syslog prefix might be
@@ -2316,6 +2320,7 @@ int vprintk_store(int facility, int level,
 	va_copy(args2, args);
 	reserve_size = vsnprintf(&prefix_buf[0], sizeof(prefix_buf), fmt, args2) + 1;
 	va_end(args2);
+	EARLY_MARK('c');
 
 	if (reserve_size > PRINTKRB_RECORD_MAX)
 		reserve_size = PRINTKRB_RECORD_MAX;
@@ -2323,6 +2328,7 @@ int vprintk_store(int facility, int level,
 	/* Extract log level or control flags. */
 	if (facility == 0)
 		printk_parse_prefix(&prefix_buf[0], &level, &flags);
+	EARLY_MARK('d');
 
 	if (level == LOGLEVEL_DEFAULT)
 		level = default_message_loglevel;

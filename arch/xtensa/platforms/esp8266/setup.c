@@ -17,6 +17,7 @@
 
 extern void esp8266_console_init(void);
 extern void esp8266_uart_start_rx(void);
+extern int esp8266_console_chardev_init(void);
 
 void __init platform_init(bp_tag_t *bp)
 {
@@ -56,6 +57,7 @@ static int __init esp8266_init(void)
 	 * initcalls run, so this is the earliest safe place to ask for the
 	 * UART's line. */
 	esp8266_uart_start_rx();
+	esp8266_console_chardev_init();
 	return 0;
 }
 

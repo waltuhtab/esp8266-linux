@@ -162,3 +162,24 @@ Flash command used for every image so far (Windows, esptool installed with
   reachable by turning a config option on. Either the kernel gives up
   another ~170 KiB of text, or the shell talks to a plain character device
   instead of a tty, or rarely used text moves to the second 1 MiB flash bank.
+
+## 2026-12-25 18:46 EET: /dev/console without a tty, and FLAT exec
+
+- Main confirmed option 1: keep the shell, skip the tty. Two conditions from
+  him: say plainly in every hand-off that the shell is tty-less, and keep the
+  second-flash-bank idea alive for the fuller offline edition. Option 2 (cut
+  another 170 KiB for a tty) is off the table for now.
+- The console is a plain character device now: major 240, name
+  "esp8266-console", read blocks on the receive ring, write goes straight to
+  the UART. The kernel opens /dev/console before starting init and hands that
+  file in as fd 0, 1 and 2, so a shell reads and writes it directly. Missing
+  compared with a tty: line discipline, termios, job control, ^C as a signal.
+- CONFIG_BINFMT_FLAT=y, cost 3,316 bytes of text. That is the loader for
+  userspace on a no-MMU Xtensa.
+- Numbers with both: flash part 1,043,276 of 1,048,576 bytes (5,300 spare),
+  data+bss still ends 0x3fff8950 (14,000 spare).
+- The next wall is userspace, not the kernel: this toolchain is bare-metal
+  xtensa-esp-elf with no FDPIC support (-mfdpic is rejected) and there is no
+  elf2flt, so nothing here can produce a FLAT binary yet. Options are to write
+  an elf2flt equivalent (linked ELF to bFLT with a relocation table) or to
+  build a Linux-targeted xtensa toolchain. The first is small and I am on it.

@@ -1,1 +1,0 @@
-savedcmd_arch/xtensa/platforms/esp8266/built-in.a := rm -f arch/xtensa/platforms/esp8266/built-in.a;  printf "arch/xtensa/platforms/esp8266/%s " setup.o uart.o stub.o | xargs xtensa-esp-elf-ar cDPrST arch/xtensa/platforms/esp8266/built-in.a

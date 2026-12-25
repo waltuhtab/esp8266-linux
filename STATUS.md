@@ -526,3 +526,18 @@ a newline before each uppercase marker so a long line cannot hide anything.
 Never `make esp8266_defconfig`: it re-enables INITRD and MULTIUSER and pushes the
 image past 1.5 MB. Edit `.config`, `make olddefconfig`, then copy the result to
 `configs/esp8266_defconfig`.
+
+### Which paths in this repo are authoritative
+
+Only these are the port as it stands. The other copies of `setup.c`, `uart.c`,
+`stub.S` and the platform `Makefile` under `esp8266-port/` and `patches/` are
+older snapshots kept for history; do not edit or build from them.
+
+    arch/xtensa/platforms/esp8266/{setup.c,uart.c,stub.S,Makefile,include/platform/hardware.h}
+    arch/xtensa/kernel/{head.S,traps.c,vmlinux.lds.S}
+    init/main.c                      (markers 1-9 only)
+    kernel/printk/printk.c           (markers p q r, i j, u a b c d, v w x only)
+    configs/esp8266_defconfig
+    scripts/{mkimage.py,elf2bflt.py}
+    userspace/{hello.c,flat.ld,build.sh}
+    kernel-image-esp12e.bin          (the image whose output is quoted above)

@@ -141,3 +141,24 @@ Flash command used for every image so far (Windows, esptool installed with
 - First boot target: the kernel banner and boot lines at 115200, ending in the
   expected "VFS: Unable to mount root fs" panic. No shell, no filesystem, no
   interrupts yet.
+
+## 2026-12-25 18:43 EET: UART receive interrupts; the tty does not fit
+
+- Receive side of the console is interrupt driven now. The chip wires UART0
+  and UART1 together onto CPU interrupt 5 (Espressif calls it ETS_UART_INUM;
+  GPIO is 4, SPI 2, software 7, timer0 9, watchdog 8). The driver enables
+  RX FIFO full at a threshold of one byte, the receive timeout and the
+  overflow bit in UART_INT_ENA, and the handler drains the FIFO into a
+  64-byte ring. Until the tty takes over it echoes each byte back, which is
+  the on-board proof that an interrupt reached the CPU.
+- The line is a level interrupt (XCHAL_INT5_TYPE is EXTERN_LEVEL), so the
+  handler clears INT_CLR to drop it. request_irq(5) works because the Xtensa
+  legacy PIC domain maps hwirq to virq one to one.
+- Cost: 72 bytes of bss. Image still 1,039,148 bytes of the 1 MiB window.
+- Measured, and this decides the shell stage: CONFIG_TTY=y adds about
+  166 KiB of text, taking the image to 1,205,804 bytes, 157 KiB over the
+  window. With CONFIG_VT and CONFIG_UNIX98_PTYS left on it also overruns the
+  80 KiB RAM window (the link ASSERT catches it). So a Linux tty is not
+  reachable by turning a config option on. Either the kernel gives up
+  another ~170 KiB of text, or the shell talks to a plain character device
+  instead of a tty, or rarely used text moves to the second 1 MiB flash bank.

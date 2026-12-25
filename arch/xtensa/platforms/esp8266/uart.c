@@ -11,6 +11,7 @@
  */
 
 #include <linux/console.h>
+#include <linux/interrupt.h>
 #include <linux/init.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -41,11 +42,91 @@ static void esp8266_uart_putc(char c)
 	esp8266_uart_write(c, ESP8266_UART_FIFO);
 }
 
+/*
+ * Receive side.
+ *
+ * The interrupt handler drains the FIFO into this ring and the reader takes
+ * bytes out of the ring, so nothing in interrupt context has to know about the
+ * reader and a burst larger than the FIFO survives. 64 bytes is what the RAM
+ * budget allows; the FIFO is 128 deep, so a longer burst is dropped rather
+ * than corrupting the ring.
+ */
+#define ESP8266_RX_RING_SIZE	64
+
+static unsigned char esp8266_rx_ring[ESP8266_RX_RING_SIZE];
+static unsigned int esp8266_rx_head;
+static unsigned int esp8266_rx_tail;
+
+static inline void esp8266_rx_push(unsigned char c)
+{
+	unsigned int next = (esp8266_rx_head + 1) % ESP8266_RX_RING_SIZE;
+
+	if (next != esp8266_rx_tail) {
+		esp8266_rx_ring[esp8266_rx_head] = c;
+		esp8266_rx_head = next;
+	}
+}
+
+static irqreturn_t esp8266_uart_irq(int irq, void *dev_id)
+{
+	unsigned int pending = esp8266_uart_read(ESP8266_UART_INT_ST);
+	unsigned int count, i;
+
+	if (!(pending & ESP8266_UART_RX_INTS))
+		return IRQ_NONE;
+
+	count = (esp8266_uart_read(ESP8266_UART_STATUS)
+		 >> ESP8266_UART_RXFIFO_S) & ESP8266_UART_RXFIFO_CNT;
+
+	for (i = 0; i < count; i++) {
+		unsigned char c = esp8266_uart_read(ESP8266_UART_FIFO) & 0xff;
+
+		esp8266_rx_push(c);
+		/* Echo until the tty takes this over: on the board, typing a
+		 * character and seeing it come back is the proof that the
+		 * interrupt reached the CPU. */
+		esp8266_uart_putc(c);
+	}
+
+	esp8266_uart_write(pending & ESP8266_UART_RX_INTS, ESP8266_UART_INT_CLR);
+
+	return IRQ_HANDLED;
+}
+
+void __init esp8266_uart_start_rx(void)
+{
+	if (!esp8266_uart_base)
+		return;
+
+	/* Interrupt on the first byte in the FIFO, and on the receive timeout
+	 * so a partial burst still wakes the CPU. */
+	esp8266_uart_write((esp8266_uart_read(ESP8266_UART_CONF1)
+			    & ~ESP8266_UART_RXFIFO_FULL_THRHD) | 1,
+			   ESP8266_UART_CONF1);
+	esp8266_uart_write(ESP8266_UART_RX_INTS, ESP8266_UART_INT_CLR);
+	esp8266_uart_write(ESP8266_UART_RX_INTS, ESP8266_UART_INT_ENA);
+
+	if (request_irq(ESP8266_UART_INUM, esp8266_uart_irq, IRQF_SHARED,
+			"esp8266-uart", esp8266_rx_ring))
+		pr_err("esp8266: no interrupt %d for the UART\n",
+		       ESP8266_UART_INUM);
+}
+
 int esp8266_uart_getc(void)
 {
-	unsigned int count = (esp8266_uart_read(ESP8266_UART_STATUS)
-			      >> ESP8266_UART_RXFIFO_S) & ESP8266_UART_RXFIFO_CNT;
+	unsigned int count;
 
+	if (esp8266_rx_head != esp8266_rx_tail) {
+		unsigned char c = esp8266_rx_ring[esp8266_rx_tail];
+
+		esp8266_rx_tail = (esp8266_rx_tail + 1) % ESP8266_RX_RING_SIZE;
+		return c;
+	}
+
+	/* Nothing buffered: read the FIFO directly, in case the interrupt is
+	 * not up yet or the console polls before the first interrupt. */
+	count = (esp8266_uart_read(ESP8266_UART_STATUS)
+		 >> ESP8266_UART_RXFIFO_S) & ESP8266_UART_RXFIFO_CNT;
 	if (!count)
 		return -1;
 	return esp8266_uart_read(ESP8266_UART_FIFO) & 0xff;

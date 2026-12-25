@@ -32,11 +32,34 @@
  * 0x14 and the FIFO levels are in STATUS, so serial8250 cannot drive it. */
 #define ESP8266_UART_FIFO	0x00
 #define ESP8266_UART_INT_RAW	0x04
+#define ESP8266_UART_INT_ST	0x08
 #define ESP8266_UART_INT_ENA	0x0c
 #define ESP8266_UART_INT_CLR	0x10
 #define ESP8266_UART_CLKDIV	0x14
 #define ESP8266_UART_STATUS	0x1c
 #define ESP8266_UART_CONF0	0x20
+#define ESP8266_UART_CONF1	0x24
+
+/* Interrupt bits, same position in INT_RAW, INT_ST, INT_ENA and INT_CLR
+ * (uart_register.h in Espressif's SDK). Only the receive side is used here:
+ * FIFO full and the receive timeout are what a tty needs to see bytes as
+ * they arrive instead of in FIFO-sized lumps. */
+#define ESP8266_UART_RXFIFO_FULL_INT	(1u << 0)
+#define ESP8266_UART_TXFIFO_EMPTY_INT	(1u << 1)
+#define ESP8266_UART_RXFIFO_OVF_INT	(1u << 4)
+#define ESP8266_UART_RXFIFO_TOUT_INT	(1u << 8)
+#define ESP8266_UART_RX_INTS	(ESP8266_UART_RXFIFO_FULL_INT | \
+				 ESP8266_UART_RXFIFO_OVF_INT | \
+				 ESP8266_UART_RXFIFO_TOUT_INT)
+/* CONF1: receive full threshold in bits 0-6, receive timeout threshold in
+ * bits 8-14 (in bit times). */
+#define ESP8266_UART_RXFIFO_FULL_THRHD	0x0000007f
+#define ESP8266_UART_RXFIFO_TOUT_THRHD	0x00007f00
+#define ESP8266_UART_RXFIFO_TOUT_S	8
+
+/* The chip wires UART0 and UART1 together onto CPU interrupt 5 (the SDK calls
+ * it ETS_UART_INUM). GPIO is 4, SPI 2, software 7, timer0 9, watchdog 8. */
+#define ESP8266_UART_INUM	5
 
 #define ESP8266_UART_TXFIFO_CNT	0x000000ff
 #define ESP8266_UART_TXFIFO_S	16

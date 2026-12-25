@@ -16,6 +16,7 @@
 #include <platform/hardware.h>
 
 extern void esp8266_console_init(void);
+extern void esp8266_uart_start_rx(void);
 
 void __init platform_init(bp_tag_t *bp)
 {
@@ -51,6 +52,10 @@ static int __init esp8266_init(void)
 {
 	register_sys_off_handler(SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_PLATFORM,
 				 esp8266_restart, NULL);
+	/* init_IRQ() has built the Xtensa interrupt controller by the time
+	 * initcalls run, so this is the earliest safe place to ask for the
+	 * UART's line. */
+	esp8266_uart_start_rx();
 	return 0;
 }
 

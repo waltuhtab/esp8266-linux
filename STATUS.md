@@ -183,3 +183,33 @@ Flash command used for every image so far (Windows, esptool installed with
   elf2flt, so nothing here can produce a FLAT binary yet. Options are to write
   an elf2flt equivalent (linked ELF to bFLT with a relocation table) or to
   build a Linux-targeted xtensa toolchain. The first is small and I am on it.
+
+## 2026-12-25 18:48 EET: what a bFLT image has to look like (read out of this tree)
+
+Facts taken from fs/binfmt_flat.c, include/linux/flat.h and
+arch/xtensa/include/asm/flat.h, so the next run does not have to dig again:
+
+- The header is 64 bytes, big-endian fields, magic "bFLT", rev 4.
+- `data_start` counts the header: the loader sets text_len = data_start and
+  puts the code at textpos + 64. So data_start = 64 + text size.
+- The loader places the data segment at ALIGN(textpos + data_start, 0x20)
+  (FLAT_DATA_ALIGN is 0x20, DATA_START_OFFSET_WORDS is 0 without shared
+  libraries). If data_start is a multiple of 0x20 then the runtime address of
+  any byte is exactly textpos + its file offset, which is what a simple
+  converter wants.
+- The relocation table follows the data in the file. The loader reads
+  data_len + 4 * reloc_count bytes starting at file offset data_start.
+- On Xtensa `flat_get_relocate_addr` is the identity and
+  `flat_get_addr_from_rp` always reads a 32-bit word, so a relocation entry is
+  simply the image-relative address of a 32-bit word to add the load base to.
+  No 0x80000000 tagging, unlike other architectures.
+- FLAT_FLAG_RAM (0x1) is required on this no-MMU chip: the image is loaded to
+  RAM, not executed from flash.
+- stack_size comes from the header; the loader allocates the image and the
+  stack in one vm_mmap, so the whole thing has to fit in the free RAM.
+- Syscall ABI for the shell: number in a2, arguments in a6, a3, a4, a5, a8,
+  a9, return in a2, `syscall` instruction.
+
+Next: scripts/elf2bflt.py (linked ELF plus its R_XTENSA_32 relocations to a
+bFLT file), a linker script that puts .text at 0 and .data at the next 0x20
+boundary, then userspace/hello.c to prove exec, then the shell itself.

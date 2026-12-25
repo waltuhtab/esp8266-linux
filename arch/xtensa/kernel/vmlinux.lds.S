@@ -82,13 +82,21 @@ SECTIONS
 #ifdef CONFIG_XTENSA_PLATFORM_ESP8266
   /* Three numbers the boot stub needs before it can copy .data out of flash:
    * destination, source, length. It reads them through the cache window once
-   * it has mapped it, at the very start of the window, so the image needs
-   * exactly one RAM segment: the stub itself. */
-  .xipdesc 0x40200000 :
+   * it has mapped it, at 0x40201000, so the image needs exactly one RAM
+   * segment: the stub itself.
+   *
+   * The descriptor cannot live at 0x40200000: flash offset 0 is the mask
+   * ROM's own image header, which is what the first bytes of the window
+   * show. The flash-resident part of the image starts at 0x40201000
+   * (file offset 0x1000), and that is where these three words go.
+   *
+   * The length stops at the end of the initialized data: bss is not in the
+   * image and must not be read out of flash. */
+  .xipdesc 0x40201000 :
   {
     LONG(_xip_start)
     LONG(LOADADDR(.data))
-    LONG(_xip_end - _xip_start)
+    LONG(_xip_init_data_end - _xip_start)
     . = ALIGN(16);
   }
 #endif

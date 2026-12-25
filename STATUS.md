@@ -238,3 +238,31 @@ major 240, plus the RAM arithmetic: the initramfs is unpacked into RAM and
 then exec copies the image again, so at 14,000 bytes spare this only works
 for a program of a few hundred bytes. If it does not fit, the filesystem in
 flash has to come first and the program has to be exec'd from there.
+
+## 2026-12-25 19:07 EET: first flash result, and the bug it found
+
+Board output: ROM loaded the stub (Load 0x40100000 len 320, chksum/csum
+0x24, both matching), the stub printed 'S', then Fatal exception 29 with
+epc1 = excvaddr = 0x40100113.
+
+- 0x40100113 is the copy loop's store, `s32i a7, a4, 0`. The store faulted
+  because the destination was not the linker's.
+- Cause: the packer wrote the kernel's flash part at file offset 0x1000 and
+  put the .data descriptor there, but flash offset 0 is the mask ROM's own
+  image header, and the cache window maps flash offset 0 to 0x40200000. So
+  the stub read the ROM header (e9 01 03 4f ...) as destination, source and
+  length, and copied to 0x4f0301e9.
+- The same offset error also put every kernel byte 0x1000 away from the
+  address it was linked for, so the kernel could not have run even with a
+  working copy.
+- Fix: the descriptor moves to 0x40201000, the first bytes of flash the
+  kernel owns, .text moves to 0x40201020, the stub reads and jumps there,
+  and mkimage.py now writes each flash byte at its true flash offset
+  (address - 0x40200000) and refuses to place anything below 0x40201000.
+- Second fix in the same place: the descriptor length used to run to the end
+  of bss, so the copy read past the end of the image for its last 10 KiB. It
+  now stops at _xip_init_data_end, the end of the initialized data.
+- Numbers: descriptor dest 0x3ffe8000, src 0x402f300c, len 0xbb40, source
+  range ends inside the image; _start at 0x40201020; flash part 1,039,180 of
+  1,048,576; esptool checksum valid; image sha256
+  7a2444b868e3883f0a3a382687f8c9ce3e7e490a34c146f2011914e5fc635e85.

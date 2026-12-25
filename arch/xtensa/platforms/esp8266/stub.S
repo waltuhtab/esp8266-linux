@@ -164,6 +164,9 @@ esp8266_stub:
 	 * is allowed, so the numbers sit in the image. */
 	movi	a14, 0x402
 	slli	a14, a14, 20
+	movi	a7, 0x10
+	slli	a7, a7, 8		/* 0x1000 */
+	or	a14, a14, a7		/* 0x40201000 */
 	l32i	a4, a14, 0		/* destination, DRAM */
 	l32i	a5, a14, 4		/* source, flash */
 	l32i	a6, a14, 8		/* length in bytes */
@@ -179,13 +182,13 @@ esp8266_stub:
 	movi	a2, 0
 
 	/* jump to _start. The kernel's .text starts one 4 KiB page into the
-	 * window: the first page belongs to the .data descriptor above, and the
-	 * exception vectors sit at the very start of .text, which is where
-	 * VECBASE has to point, so _start is at 0x40201000. */
+	 * window at 0x40201020: the first 16 bytes of the mapped part hold the
+	 * .data descriptor, then .text begins. The exception vectors are the
+	 * next page inside .text, which is where VECBASE points. */
 	movi	a0, 0x402
 	slli	a0, a0, 20
-	movi	a4, 0x10
-	slli	a4, a4, 8
+	movi	a4, 0x102
+	slli	a4, a4, 4		/* 0x1020 */
 	or	a0, a0, a4
 
 	/* Marker 'J': .data is in place and the jump is next. */

@@ -117,8 +117,18 @@ def build_image(vmlinux, entry):
         sys.exit("no flash-resident segment: the kernel has no text")
     first = min(flash)
     last = max(flash)
-    if first != FLASH_BASE:
-        sys.exit(f"flash segment starts at 0x{first:08x}, not 0x{FLASH_BASE:08x}")
+    # A flash byte at address A lives at flash offset A - FLASH_BASE, and the
+    # file is written to flash offset 0, so it has to be at that same file
+    # offset. Flash offset 0 is the mask ROM's image header, so nothing of the
+    # kernel's may be placed below FLASH_BASE + IROM_FILE_OFFSET.
+    if first < FLASH_BASE + IROM_FILE_OFFSET:
+        sys.exit(f"flash segment starts at 0x{first:08x}: the first "
+                 f"0x{IROM_FILE_OFFSET:x} bytes of flash are the ROM image "
+                 f"header, so the mapped part starts at "
+                 f"0x{FLASH_BASE + IROM_FILE_OFFSET:08x}")
+    offset = first - FLASH_BASE
+    if len(image) < offset:
+        image += b"\xff" * (offset - len(image))
     image += bytes(flash.get(a, 0xFF) for a in range(first, last + 1))
 
     print(f"ELF entry point     : 0x{elf_entry:08x} (the stub jumps here itself)")

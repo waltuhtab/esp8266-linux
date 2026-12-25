@@ -145,6 +145,16 @@ esp8266_stub:
 	bnez	a15, 6b
 3:
 7:
+	/* Marker: the ROM leaves UART0 at 74880 baud. Set the divisor this
+	 * kernel's console uses (80 MHz / 115200 = 694) and send 'S' so a
+	 * serial capture at 115200 shows the stub got this far. */
+	movi	a4, 0x600
+	slli	a4, a4, 20		/* 0x60000000, UART0 */
+	movi	a5, 0x2b6		/* 694 */
+	s32i	a5, a4, 0x14		/* CLKDIV */
+	movi	a5, 0x53		/* 'S' */
+	s32i	a5, a4, 0
+
 	/* Copy .data out of flash into DRAM.
 	 *
 	 * The descriptor at the start of the flash window holds destination,
@@ -168,10 +178,21 @@ esp8266_stub:
 	/* no boot parameter list */
 	movi	a2, 0
 
-	/* jump to _start, just past the descriptor at the base of the window */
+	/* jump to _start. The kernel's .text starts one 4 KiB page into the
+	 * window: the first page belongs to the .data descriptor above, and the
+	 * exception vectors sit at the very start of .text, which is where
+	 * VECBASE has to point, so _start is at 0x40201000. */
 	movi	a0, 0x402
 	slli	a0, a0, 20
-	addi	a0, a0, 0x10
+	movi	a4, 0x10
+	slli	a4, a4, 8
+	or	a0, a0, a4
+
+	/* Marker 'J': .data is in place and the jump is next. */
+	movi	a4, 0x600
+	slli	a4, a4, 20
+	movi	a5, 0x4a		/* 'J' */
+	s32i	a5, a4, 0
 	jx	a0
 
 	.size	esp8266_stub, . - esp8266_stub

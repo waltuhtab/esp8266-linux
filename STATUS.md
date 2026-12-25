@@ -120,3 +120,24 @@ Flash command used for every image so far (Windows, esptool installed with
 `pip install esptool`):
 
     python -m esptool --chip esp8266 --port COM<N> --baud 460800 write-flash 0x0 kernel-image-esp12e.bin
+
+## 2026-12-25 12:51 EET: vectors in flash, first kernel image handed over
+
+- The exception vectors were placed at 0x40100400, inside instruction RAM,
+  which refuses data loads: any fault would have looped instead of printing.
+  They now merge into .text (CONFIG_XTENSA_VECTORS_IN_TEXT) at 0x40202000,
+  where the cache window allows both fetch and literal loads, and the kernel
+  points VECBASE there at startup. The vector code was checked: it uses the
+  exception-save registers, no literal loads.
+- .text moved to 0x40201000 (CONFIG_KERNEL_LOAD_ADDRESS): the first 4 KiB page
+  of the window holds the .data descriptor, and the vectors start on a page
+  boundary inside .text. The stub jumps to 0x40201000.
+- IRAM now holds only the 320-byte stub.
+- Two serial markers in the stub, so a hang is never silent: 'S' after the
+  cache mapping, 'J' after the .data copy, both at 115200 baud.
+- Numbers: flash part 1,039,148 of 1,048,576 bytes (9,428 spare); data+bss
+  ends 0x3fff8908 (14,072 spare of 81,920); esptool reports the image checksum
+  valid. Image sha256 b797e0a338488627ec28354dc9ab65bff3add78d0cbd92eaaab5d17a4b83a7ed.
+- First boot target: the kernel banner and boot lines at 115200, ending in the
+  expected "VFS: Unable to mount root fs" panic. No shell, no filesystem, no
+  interrupts yet.

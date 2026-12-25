@@ -22,6 +22,26 @@
 
 #define UART_NONE	/* nothing prints from here; the kernel's console does */
 
+/*
+ * Print the word in \reg as eight hex digits on the UART in a3.
+ *
+ * A macro rather than a subroutine: `call0 label` assembles to an l32r of the
+ * label's address, and instruction RAM cannot load a literal, so the call
+ * would fault or jump nowhere. Inlined, everything stays in movi/extui/s32i.
+ */
+	.macro	PRINT_HEX reg
+	movi	a9, 8
+9:	extui	a10, \reg, 28, 4
+	movi	a11, 10
+	blt	a10, a11, 8f
+	addi	a10, a10, 0x27		/* 'a' - '0' - 10 */
+8:	addi	a10, a10, 0x30
+	s32i	a10, a3, 0
+	slli	\reg, \reg, 4
+	addi	a9, a9, -1
+	bnez	a9, 9b
+	.endm
+
 	.section .iram.stub, "ax"
 	.align 4
 	.global esp8266_stub
@@ -175,14 +195,26 @@ esp8266_stub:
 	slli	a7, a7, 8		/* 0x1000 */
 	or	a14, a14, a7		/* 0x40201000, the descriptor */
 
+	/* Warm-up. On the board the first word read through the freshly
+	 * mapped window came back 0x00000000 while the next two read
+	 * correctly, so the very first access is not reliable: read one word
+	 * and throw it away, give the cache a moment, then read for real. */
+	movi	a6, 0x402
+	slli	a6, a6, 20
+	l32i	a7, a6, 0
+	movi	a15, 0x100
+	slli	a15, a15, 12
+9:	addi	a15, a15, -1
+	bnez	a15, 9b
+
 	movi	a8, 0x44		/* 'D' */
 	s32i	a8, a3, 0
 	l32i	a8, a14, 0
-	call0	1f
+	PRINT_HEX a8
 	l32i	a8, a14, 4
-	call0	1f
+	PRINT_HEX a8
 	l32i	a8, a14, 8
-	call0	1f
+	PRINT_HEX a8
 	movi	a8, 0x0a		/* newline */
 	s32i	a8, a3, 0
 
@@ -199,22 +231,19 @@ esp8266_stub:
 	slli	a4, a4, 4		/* 0x1020 */
 	or	a0, a0, a4
 
+	/* Warm-up fetch of the code we are about to run: read the first word
+	 * of _start, then wait, so the instruction fetch cannot land while the
+	 * cache is still settling. */
+	l32i	a7, a0, 0
+	movi	a15, 0x100
+	slli	a15, a15, 12
+8:	addi	a15, a15, -1
+	bnez	a15, 8b
+
 	/* Marker 'J': the jump is next. */
 	movi	a4, 0x4a		/* 'J' */
 	s32i	a4, a3, 0
 	jx	a0
 
-	/* Print the word in a8 as eight hex digits. Clobbers a8-a11 and a0. */
-1:	movi	a9, 8
-2:	extui	a10, a8, 28, 4
-	movi	a11, 10
-	blt	a10, a11, 3f
-	addi	a10, a10, 0x27		/* 'a' - '0' - 10 */
-3:	addi	a10, a10, 0x30
-	s32i	a10, a3, 0
-	slli	a8, a8, 4
-	addi	a9, a9, -1
-	bnez	a9, 2b
-	ret
 
 	.size	esp8266_stub, . - esp8266_stub

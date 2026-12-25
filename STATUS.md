@@ -305,3 +305,30 @@ epc1 = excvaddr = 0x40100113.
   checksum valid, sha256
   1e55f2d9fbdf8c36ebcf16c2742c910bfa3e56f43d39db67c85c48184ca734e9. The ROM
   boot line says "len 400" for this one, which identifies it on the board.
+
+## 2026-12-25 19:18 EET: the first read through a freshly mapped window returns zero
+
+Board evidence, third flash (image 1e55f2d9, the one with no copy in the stub):
+  S
+  D00000000402f300c0000bb40
+  J
+  then nothing, no exception, no reset.
+
+- The descriptor's first word read 0x00000000 while the source and length
+  read correctly out of the same twelve bytes, so the line was fetched: it is
+  the first access through the freshly mapped window that returns zero, not a
+  whole-line failure.
+- That also explains the silent stop after J. The kernel's first action after
+  the jump is a data read through the same window: `l32r a0, _startup` at
+  0x40201034, then `jx a0`. A zero there sends the CPU to address 0, which
+  faults on fetch, and with the vectors in flash and no console registered yet
+  the board goes quiet with no dump. The kernel never reached head.S.
+- Fix: the stub reads one word through the window, throws it away, waits, and
+  only then reads the descriptor; it does the same against the first word of
+  _start before jumping.
+- Diagnostics added to the kernel's own startup, guarded by the ESP8266
+  platform config: 'K' at the top of _startup right after VECBASE is set, and
+  'U' after the data sections are unpacked, immediately before init_arch.
+- Image: stub segment 0x40100000 length 0x1b0 (ROM line says "len 432"),
+  checksum 0x3f, sha256
+  7a999f7d225005cf699f9d2c38ec724b31e6602d02090f694e06fb45b70193d6.

@@ -9,6 +9,8 @@
  */
 
 #include <linux/init.h>
+#include <linux/memblock.h>
+#include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/reboot.h>
 
@@ -17,13 +19,37 @@
 
 extern void esp8266_console_init(void);
 
+/*
+ * TEMPORARY diagnostics.
+ *
+ * A byte straight to the UART0 FIFO, so a stop in early startup is visible on
+ * the wire even though the console does not exist yet. The stub has already
+ * set the divisor to the console's 115200, so these are readable.
+ */
+void esp8266_early_marker(char c)
+{
+	writel(c, (void __iomem *)ESP8266_UART0_PADDR + ESP8266_UART_FIFO);
+}
+extern void esp8266_uart_start_rx(void);
+extern int esp8266_console_chardev_init(void);
+
 void __init platform_init(bp_tag_t *bp)
 {
+	/* Nothing hands this kernel a memory description: there is no device
+	 * tree and the boot stub passes no parameter list. Without this the
+	 * kernel panics in bootmem_init() with "No memory found!". setup_arch()
+	 * reserves the kernel image and its data out of this range afterwards,
+	 * so what is left for the allocator is the gap between the end of the
+	 * kernel's bss and the ROM's 16 KiB. */
+	memblock_add(ESP8266_DRAM_START, ESP8266_DRAM_END - ESP8266_DRAM_START);
+	esp8266_early_marker('A');	/* init_arch reached, memory declared */
 }
 
 void __init platform_setup(char **cmdline)
 {
+	esp8266_early_marker('B');	/* setup_arch reached */
 	esp8266_console_init();
+	esp8266_early_marker('C');	/* console registered */
 }
 
 void platform_idle(void)
@@ -51,6 +77,11 @@ static int __init esp8266_init(void)
 {
 	register_sys_off_handler(SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_PLATFORM,
 				 esp8266_restart, NULL);
+	/* init_IRQ() has built the Xtensa interrupt controller by the time
+	 * initcalls run, so this is the earliest safe place to ask for the
+	 * UART's line. */
+	esp8266_uart_start_rx();
+	esp8266_console_chardev_init();
 	return 0;
 }
 

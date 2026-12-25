@@ -363,4 +363,166 @@ platform config:
 - traps.c: E in do_unhandled, so a fault can be told apart from a hang
 
 Next: the letter after r names the failing step; then fix that step, strip
-every marker, and hand over a clean image.
+every marker, and hand over a clean image. Superseded by the section below,
+which records where the boot actually stops.
+
+
+## 2026-12-25 20:22 EET: the boot stops inside vsnprintf, and that is where work stopped
+
+The project was paused by the owner at 20:23 EET on Dec 25, mid-diagnosis. This
+section is the state a cold start needs. Nothing below is a guess except where
+it says so.
+
+### The last observed line, verbatim from the board
+
+Image sha256 `da0f615d77ee0be2efb384a31ad4e423d8273081bed3a8970f4abc3ce4ef3bbd`
+(the newest one, `/downloads/kernel-image-esp12e.bin`, also committed as
+`kernel-image-esp12e.bin` in this repo):
+
+    S
+    D3ffe8000402f300c0000bb40
+    J K U
+    JKUp3ffe8e70 q3ffe8e70 r3ffe8e70 i3ffe8dd0 j3ffe8dd0 u3ffe8dd0 a3ffe8dd0 b3ffe8dd0
+    (then nothing: no exception dump, no ROM "Fatal exception" line, no reset)
+
+Every marker prints its letter plus the stack pointer in eight hex digits. Read
+the line as: J (jump to the kernel), K (top of `_startup`, VECBASE set), U (data
+unpacked, about to enter `init_arch`), A (`platform_init` returned, memory
+declared), 1-8 (`start_kernel` up to the banner), p q r (`vprintk_emit`), i j
+(`printk_enter_irqsave`), u (recursion guard passed), a (`local_clock`), b
+(`printk_caller_id`), and then nothing.
+
+So the stop is between b and c, which brackets exactly one call:
+
+    reserve_size = vsnprintf(&prefix_buf[0], sizeof(prefix_buf), fmt, args2) + 1;
+
+with `prefix_buf[8]`, `fmt` = `"%s"` and the argument `linux_banner` (the
+`pr_notice("%s", linux_banner)` in `start_kernel`).
+
+The stack pointers are healthy across the whole line: 0x3ffe8e70 at p, 0x3ffe8dd0
+at i and every marker after it, in a 4 KiB stack that starts at 0x3ffe9000. 560
+bytes used. The stack is not the problem.
+
+### Ruled out, with the evidence that ruled it out
+
+- The stub, the cache mapping, the first-read-returns-zero hazard, the data
+  unpack, the memory bank declaration: all proven by S, the descriptor line, J,
+  K and U printing in order.
+- `local_clock()` / `sched_clock`: marker a prints. The platform registers its
+  ccount reader in `platform_init`, and the compiled-in fallback is a jiffies
+  reader, so the first printk cannot jump through a NULL read pointer either way.
+- `printk_caller_id()` and the `current`/`thread_info` walk it does: marker b
+  prints. That walk computes `sp & ~0xfff`, reads `thread_info->flags`, then
+  `thread_info->task` and a word at `task+0x2b0`. It only works if the init
+  thread_info was copied to the base of the init stack, and it was:
+  `init_thread_info` lives in `.data..init_thread_info`, the linker puts it at
+  0x3ffe8000 as the bottom of the 4 KiB init stack, and `.data` is unpacked from
+  flash by head.S.
+- per-cpu placement, atomics (no S32C1I on this core, so cmpxchg takes the
+  irq-disable fallback), `printk_delay`, the console lock, and the recursion
+  guard: all passed before u.
+
+### Not ruled out: whether a fault is reported at all
+
+Since `CONFIG_XTENSA_VECTORS_IN_TEXT` the vectors live in flash at 0x40202000
+instead of the ROM's, so an exception now goes to this kernel's own handler,
+which is supposed to print 'E' from `do_unhandled()` in `arch/xtensa/kernel/traps.c`.
+'E' has never been seen on the wire in any of these builds, and neither has the
+ROM's own "Fatal exception N" line that appeared in the very first flash before
+the vectors moved. So a silent stop today can be either a hang or a fault that
+this kernel's exception path fails to report. Distinguishing those two is the
+first thing to do on resume, because it changes how every stop in this log
+should be read.
+
+### What vsnprintf is on this build (read out of this tree, not recalled)
+
+This is the 7.x rewrite, not the old `vsnprintf`:
+
+- `lib/vsprintf.c`: `vsnprintf()` keeps `struct fmt fmt` and `struct printf_spec
+  spec` on the stack and loops `while (*fmt.str) { fmt = format_decode(fmt, &spec);
+  switch (fmt.state) { ... } }`, with `end = buf + size` bounding every store.
+  With `size` = 8 that is 7 usable bytes.
+- The `switch` on `fmt.state` compiles to an indirect jump through a table in
+  `.rodata`: `l32r a11, 0x402d936c`, `addx4 a6, a9, a11`, `l32i.n a6, a6, 0`,
+  `jx a6`. The table holds valid .text addresses (0x402caaa0, 0x402ca9f5,
+  0x402cab72, 0x402cab9b, 0x402cac1b, 0x402cac4c, 0x402cac7b, 0x402cacdd,
+  0x402cad0e, 0x402cad5c), checked by hand.
+- `vsnprintf` at 0x402caacc starts with `addi a1, a1, -128`, then reads
+  `__stack_chk_guard` (0x3fff4044, in .bss, inside the declared bank) and stores
+  the canary at `a1+92`.
+- `format_decode` at 0x402c7c14 scans the format string with `l8ui` byte loads
+  and uses `spec_flag_array` at 0x402d93b4.
+- `linux_banner` is at 0x402d991c in `.rodata`, inside the flash window; the
+  image ends at 0x402feb4b, so every .rodata address in use is mapped.
+- `__memcpy` is at 0x402ce080, `string_nocheck` at 0x402c8048, `number` at
+  0x402c8e80.
+
+So the three things vsnprintf newly does that the kernel did not do before it:
+read `.rodata` bytes with `l8ui`, jump indirectly through a table in flash, and
+read the stack canary from `.bss`. It also fetches its first argument with
+`va_arg` out of the caller's stack argument area.
+
+### Next three things to try, in order
+
+1. **Probe vsnprintf from `platform_init`, before the banner.** Three probes,
+   each with markers around it, into a 16-byte buffer: (i) `"%c"` with the char
+   taken from a `volatile` variable, (ii) `"%s"` with the pointer taken from a
+   `volatile const char *`, (iii) `"%s"` with `linux_banner` taken through the
+   same volatile pointer. The volatile is load-bearing: gcc folds `snprintf` of
+   constant arguments into a memcpy and the call disappears. Expected sequence
+   P Q R S T V, then A. Stops after P: vsnprintf is broken for any format.
+   Stops after R: the `%s` path or `string()` is broken. Stops after T: reading
+   `linux_banner` out of flash is what fails. This is one flash and it splits
+   the space cleanly.
+2. **Find out whether the exception path reports.** In a separate image, after
+   the probes, print marker W and then `__builtin_trap()`. If nothing follows W,
+   the vectors installed in flash are not reaching `do_unhandled()`, and every
+   silent stop in this log (including the one at c) has to be re-read as an
+   unreported fault rather than a hang. Do this in its own image so it cannot
+   mask a probe result.
+3. **Separate the printk context from vsnprintf itself.** If probe (iii) passes
+   but the banner still dies, the difference is one of: the 8-byte `prefix_buf`,
+   the `va_list` handed across the `printk_emit`/`vprintk_store` boundary, or the
+   `printk_parse_prefix` call after it. Split it by printing a format with no
+   arguments at all (`pr_notice("banner skipped\n")`) so `va_arg` is never
+   reached, and by calling `vsnprintf(buf, 16, "%s", linux_banner)` directly from
+   `setup.c` with a 16-byte buffer. Whichever survives names the culprit.
+
+### Marker inventory (do not delete; this is the diagnostic record)
+
+All behind `CONFIG_XTENSA_PLATFORM_ESP8266`:
+
+- `arch/xtensa/platforms/esp8266/stub.S`: S after the cache is mapped, the three
+  descriptor words as hex, J before the jump. Literal-free by construction.
+- `arch/xtensa/kernel/head.S`: K at the top of `_startup` after VECBASE, U after
+  the data unpack.
+- `arch/xtensa/platforms/esp8266/setup.c`: `esp8266_early_marker()` (letter,
+  then SP in eight hex digits, then a space; it now polls the UART TX FIFO count
+  and waits for room before writing), A at the end of `platform_init`, B and C
+  around the console registration.
+- `init/main.c`: digits 1-9 through the front of `start_kernel`.
+- `kernel/printk/printk.c`: p q r in `vprintk_emit`, i j in the
+  `printk_enter_irqsave` macro, u in `vprintk_store` after the recursion guard,
+  a after `local_clock`, b after `printk_caller_id`, c after `vsnprintf`, d
+  after `printk_parse_prefix`, v w x after that.
+- `arch/xtensa/kernel/traps.c`: E in `do_unhandled`.
+
+Open oddity worth one line: A and the digits 1-8 have never appeared in a
+board paste, even in the image whose marker waits for FIFO room, while p proves
+they ran (p is only reachable after 9). Most likely the terminal wrapping a very
+long line and the screenshot showing only the tail. The next image should print
+a newline before each uppercase marker so a long line cannot hide anything.
+
+### How to rebuild
+
+    PATH=/tmp/local/bin:/tmp/tc/xtensa-esp-elf/bin:/usr/local/bin:/usr/bin:/bin \
+    XTENSA_GNU_CONFIG=/tmp/tc/xtensa-esp-elf/lib/xtensa_esp8266.so \
+    make ARCH=xtensa CROSS_COMPILE=xtensa-esp-elf- \
+         KCFLAGS=-I/tmp/lx106inc KAFLAGS=-I/tmp/lx106inc KCPPFLAGS=-I/tmp/lx106inc \
+         -j8 vmlinux
+    python3 scripts/mkimage.py vmlinux kernel-image-esp12e.bin
+    python3 -m esptool --chip esp8266 image-info kernel-image-esp12e.bin
+
+Never `make esp8266_defconfig`: it re-enables INITRD and MULTIUSER and pushes the
+image past 1.5 MB. Edit `.config`, `make olddefconfig`, then copy the result to
+`configs/esp8266_defconfig`.

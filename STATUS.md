@@ -96,3 +96,27 @@ Consequences for the port, all of them now constraints rather than guesses:
 5. Editions: net / bare bones / offline. The WiFi stack costs about 32 KiB of
    the 80 on this chip, measured in the CP/M work, so the net edition is
    unlikely to fit beside a kernel.
+
+## 2026-12-25 06:45 EET: flash budget closed, first kernel image built
+
+- `.data` copy moved out of the ROM path and into the boot stub: a 3-word
+  descriptor (src, dest, len) sits at flash-window start 0x40200000, the stub
+  copies it to DRAM, then jumps to `_start` at 0x40200010. The ROM needs
+  exactly one RAM segment in the header, so kernel data is not a ROM segment.
+- RAM: data+bss ends at 0x3fff8938, 14,024 bytes spare of 81,920.
+- Flash: image part is 1,031,196 bytes, fits one 1 MiB window with about
+  17 KiB margin. The 11.5 KiB overflow is closed.
+- Image: scripts/mkimage.py writes the ESP8266 v1 image from the ELF program
+  headers (esptool's elf2image refuses this ELF: "Found 7 segments that could
+  be irom0").
+- esptool 5.7.0 `image-info` reports "Checksum 0xff (invalid, calculated
+  0x5b)". Our own parse and the documented v1 layout put 0x5b immediately
+  after the stub segment at file offset 0x130, and the esptool-generated probe
+  images have the identical structure (1 RAM segment, checksum right after).
+  Treated as an esptool quirk until the ROM says otherwise; the ROM prints a
+  checksum error at boot if it disagrees.
+
+Flash command used for every image so far (Windows, esptool installed with
+`pip install esptool`):
+
+    python -m esptool --chip esp8266 --port COM<N> --baud 460800 write-flash 0x0 kernel-image-esp12e.bin

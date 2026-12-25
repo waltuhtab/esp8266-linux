@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Platform setup for the ESP8266EX (ESP-12E).
+ *
+ * No device tree, no PCI, no probe bus, no clock framework: the board is a chip
+ * with a UART, an interrupt matrix and 4 MB of flash. The kernel gets a static
+ * description, and the console is registered from platform_setup so it catches
+ * the rest of the boot.
+ */
+
+#include <linux/init.h>
+#include <linux/kernel.h>
+#include <linux/reboot.h>
+
+#include <asm/platform.h>
+#include <platform/hardware.h>
+
+extern void esp8266_console_init(void);
+
+void __init platform_init(bp_tag_t *bp)
+{
+}
+
+void __init platform_setup(char **cmdline)
+{
+	esp8266_console_init();
+}
+
+void platform_idle(void)
+{
+}
+
+/* No MMU and no clock framework: the CPU runs at a fixed 80 MHz out of reset
+ * and this kernel does not change it. */
+void platform_calibrate_ccount(void)
+{
+	extern unsigned long ccount_freq;
+
+	ccount_freq = 80000000;
+}
+
+static int esp8266_restart(struct sys_off_data *data)
+{
+	/* Jump to the mask ROM's reset vector; there is no other reset path
+	 * that does not go through the vendor SDK. */
+	((void (*)(void))ESP8266_ROM_RESET_VECTOR)();
+	return NOTIFY_DONE;
+}
+
+static int __init esp8266_init(void)
+{
+	register_sys_off_handler(SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_PLATFORM,
+				 esp8266_restart, NULL);
+	return 0;
+}
+
+arch_initcall(esp8266_init);

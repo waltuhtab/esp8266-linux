@@ -71,7 +71,11 @@ def build_image(vmlinux, entry):
     ram = []
     flash = {}
     for paddr, vaddr, size, blob in segments:
-        if DRAM_BASE <= paddr < DRAM_END or IRAM_BASE <= paddr < IRAM_END:
+        # A segment belongs in RAM when it is loaded in place there. The
+        # kernel's .data has its load address in flash (XIP) and is copied to
+        # DRAM by the boot stub, so it stays in the flash part.
+        if paddr == vaddr and (DRAM_BASE <= vaddr < DRAM_END
+                               or IRAM_BASE <= vaddr < IRAM_END):
             ram.append((paddr, blob))
         elif paddr >= FLASH_BASE:
             for i, byte in enumerate(blob):
@@ -88,6 +92,10 @@ def build_image(vmlinux, entry):
     head += struct.pack("<I", entry)
     checksum = 0xEF
     for addr, blob in ram:
+        # The ROM and esptool both expect whole words, and the checksum covers
+        # the padding too.
+        pad = (-len(blob)) % 16
+        blob = blob + b"\x00" * pad
         head += struct.pack("<II", addr, len(blob))
         head += blob
         for byte in blob:

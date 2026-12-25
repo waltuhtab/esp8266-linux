@@ -9,6 +9,7 @@
  */
 
 #include <linux/init.h>
+#include <linux/memblock.h>
 #include <linux/kernel.h>
 #include <linux/reboot.h>
 
@@ -21,6 +22,13 @@ extern int esp8266_console_chardev_init(void);
 
 void __init platform_init(bp_tag_t *bp)
 {
+	/* Nothing hands this kernel a memory description: there is no device
+	 * tree and the boot stub passes no parameter list. Without this the
+	 * kernel panics in bootmem_init() with "No memory found!". setup_arch()
+	 * reserves the kernel image and its data out of this range afterwards,
+	 * so what is left for the allocator is the gap between the end of the
+	 * kernel's bss and the ROM's 16 KiB. */
+	memblock_add(ESP8266_DRAM_START, ESP8266_DRAM_END - ESP8266_DRAM_START);
 }
 
 void __init platform_setup(char **cmdline)

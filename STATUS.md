@@ -266,3 +266,20 @@ epc1 = excvaddr = 0x40100113.
   range ends inside the image; _start at 0x40201020; flash part 1,039,180 of
   1,048,576; esptool checksum valid; image sha256
   7a2444b868e3883f0a3a382687f8c9ce3e7e490a34c146f2011914e5fc635e85.
+
+## 2026-12-25 19:08 EET: the kernel is told how much memory it has
+
+- Found while reading what happens after 'J': this port gets its memory from a
+  device tree or a boot parameter list, and the board has neither (the stub
+  passes no list), so memblock stayed empty and bootmem_init() would have
+  called panic("No memory found!") one line into the boot.
+- platform_init() now declares the chip's data RAM: 0x3ffe8000 to 0x3fffc000,
+  i.e. 96 KiB minus the 16 KiB the mask ROM keeps. setup_arch() reserves the
+  kernel image and its data out of that, leaving 14,000 bytes for the
+  allocator.
+- Checked against arch/xtensa/include/asm/page.h: on a no-MMU build
+  PAGE_OFFSET and PHYS_OFFSET are both 0x3ffe8000, so __pa() is the identity
+  and the bank has to be declared in those addresses.
+- Image with both fixes: sha256
+  29d24956baa0ece4cb0a9c918d51902a10ac060fdf9dfc0ab936a7d4eaf395b9,
+  flash part 1,039,180 of 1,048,576, checksum valid.

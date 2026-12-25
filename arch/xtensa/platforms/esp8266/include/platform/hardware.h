@@ -74,6 +74,13 @@
 #define ESP8266_UART_CLK	80000000
 #define ESP8266_CONSOLE_BAUD	115200
 
+/* Data RAM. The chip has 96 KiB starting at 0x3ffe8000; the mask ROM keeps
+ * the top 16 KiB for itself, so this is what a kernel may use. The kernel's
+ * own data and bss sit at the bottom of it and are reserved out of this range
+ * by setup_arch(). */
+#define ESP8266_DRAM_START	0x3ffe8000
+#define ESP8266_DRAM_END	0x3fffc000
+
 /* Mask ROM entry points, fixed by the ROM. */
 #define ESP8266_ROM_RESET_VECTOR	0x40000080
 #define ESP8266_ROM_CACHE_READ_ENABLE	0x40004678

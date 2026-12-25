@@ -213,3 +213,28 @@ arch/xtensa/include/asm/flat.h, so the next run does not have to dig again:
 Next: scripts/elf2bflt.py (linked ELF plus its R_XTENSA_32 relocations to a
 bFLT file), a linker script that puts .text at 0 and .data at the next 0x20
 boundary, then userspace/hello.c to prove exec, then the shell itself.
+
+## 2026-12-25 18:51 EET: userspace builds. scripts/elf2bflt.py works
+
+- scripts/elf2bflt.py turns a linked Xtensa ELF into a bFLT image using the
+  layout recorded above. userspace/flat.ld links .text at 0x40 (the loader
+  puts the code right after the 64-byte header) and aligns .data to 0x20.
+  userspace/build.sh is the one command that does both.
+- userspace/hello.c is the proof program: it writes one line with
+  sys_write (a2 = 4, arguments in a6/a3/a4, `syscall`) and exits. It builds
+  to a 132-byte bFLT image: entry 0x44, text 0x40..0x80, one relocation, the
+  literal at 0x40 holding the address of the message.
+- Two toolchain quirks, both now written down in build.sh: this compiler
+  defaults to BIG-endian, so -mdynconfig=xtensa_esp8266.so is required for
+  userspace as well as the kernel; and objdump asserts
+  (elf32-xtensa.c:990) on an ELF that still carries relocations, so the
+  disassembly to read is a copy linked without --emit-relocs.
+- Only R_XTENSA_32 and R_XTENSA_32_ABS become run-time relocations.
+  R_XTENSA_SLOT0_OP and friends are instruction fixups the linker has
+  already applied.
+
+Next: an initramfs (newc cpio) holding /init and a /dev/console node for
+major 240, plus the RAM arithmetic: the initramfs is unpacked into RAM and
+then exec copies the image again, so at 14,000 bytes spare this only works
+for a program of a few hundred bytes. If it does not fit, the filesystem in
+flash has to come first and the program has to be exec'd from there.

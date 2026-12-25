@@ -155,47 +155,66 @@ esp8266_stub:
 	movi	a5, 0x53		/* 'S' */
 	s32i	a5, a4, 0
 
-	/* Copy .data out of flash into DRAM.
+	/* No copy here any more.
 	 *
-	 * The descriptor at the start of the flash window holds destination,
-	 * source and length. It lives there because this code cannot load a
-	 * symbol address: instruction RAM refuses data accesses, and l32r cannot
-	 * reach DRAM from instruction RAM either. Reading flash through the cache
-	 * is allowed, so the numbers sit in the image. */
+	 * The kernel unpacks its own data: head.S walks the boot relocation
+	 * table the linker puts in the image (two entries in this build, .data
+	 * and .init.data, at 0x402f2410). This stub used to copy them itself
+	 * and that copy faulted on the board with StoreProhibited, so it is
+	 * gone.
+	 *
+	 * What remains is the diagnostic: print the three words the descriptor
+	 * at 0x40201000 holds, so a descriptor that reads wrong shows up on the
+	 * serial line instead of having to be guessed at from a crash dump.
+	 */
+	movi	a3, 0x600
+	slli	a3, a3, 20		/* 0x60000000, UART0 */
 	movi	a14, 0x402
 	slli	a14, a14, 20
 	movi	a7, 0x10
 	slli	a7, a7, 8		/* 0x1000 */
-	or	a14, a14, a7		/* 0x40201000 */
-	l32i	a4, a14, 0		/* destination, DRAM */
-	l32i	a5, a14, 4		/* source, flash */
-	l32i	a6, a14, 8		/* length in bytes */
-	add	a6, a6, a4		/* end address */
-	beq	a4, a6, 2f
-1:	l32i	a7, a5, 0
-	s32i	a7, a4, 0
-	addi	a4, a4, 4
-	addi	a5, a5, 4
-	blt	a4, a6, 1b
-2:
+	or	a14, a14, a7		/* 0x40201000, the descriptor */
+
+	movi	a8, 0x44		/* 'D' */
+	s32i	a8, a3, 0
+	l32i	a8, a14, 0
+	call0	1f
+	l32i	a8, a14, 4
+	call0	1f
+	l32i	a8, a14, 8
+	call0	1f
+	movi	a8, 0x0a		/* newline */
+	s32i	a8, a3, 0
+
 	/* no boot parameter list */
 	movi	a2, 0
 
-	/* jump to _start. The kernel's .text starts one 4 KiB page into the
-	 * window at 0x40201020: the first 16 bytes of the mapped part hold the
-	 * .data descriptor, then .text begins. The exception vectors are the
-	 * next page inside .text, which is where VECBASE points. */
+	/* jump to _start. The kernel's .text starts at 0x40201020: the first
+	 * 16 bytes of the mapped part hold the descriptor, then .text begins.
+	 * The exception vectors are the next page inside .text, which is where
+	 * VECBASE points. */
 	movi	a0, 0x402
 	slli	a0, a0, 20
 	movi	a4, 0x102
 	slli	a4, a4, 4		/* 0x1020 */
 	or	a0, a0, a4
 
-	/* Marker 'J': .data is in place and the jump is next. */
-	movi	a4, 0x600
-	slli	a4, a4, 20
-	movi	a5, 0x4a		/* 'J' */
-	s32i	a5, a4, 0
+	/* Marker 'J': the jump is next. */
+	movi	a4, 0x4a		/* 'J' */
+	s32i	a4, a3, 0
 	jx	a0
+
+	/* Print the word in a8 as eight hex digits. Clobbers a8-a11 and a0. */
+1:	movi	a9, 8
+2:	extui	a10, a8, 28, 4
+	movi	a11, 10
+	blt	a10, a11, 3f
+	addi	a10, a10, 0x27		/* 'a' - '0' - 10 */
+3:	addi	a10, a10, 0x30
+	s32i	a10, a3, 0
+	slli	a8, a8, 4
+	addi	a9, a9, -1
+	bnez	a9, 2b
+	ret
 
 	.size	esp8266_stub, . - esp8266_stub

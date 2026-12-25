@@ -283,3 +283,25 @@ epc1 = excvaddr = 0x40100113.
 - Image with both fixes: sha256
   29d24956baa0ece4cb0a9c918d51902a10ac060fdf9dfc0ab936a7d4eaf395b9,
   flash part 1,039,180 of 1,048,576, checksum valid.
+
+## 2026-12-25 19:12 EET: the stub's .data copy is gone, and it prints the descriptor
+
+- Second flash of the fixed image faulted the same way, at 0x4010011b, which
+  is the copy loop's store in the rebuilt stub. So the fault was the copy
+  itself, not only the descriptor offset.
+- Reading head.S explains it: this kernel unpacks its own data from a boot
+  relocation table the linker puts in the image. In this build the table at
+  0x402f2410 has two entries, .data (0x3ffe8000..0x3fff1da0 from
+  0x402f300c) and .init.data (0x3fff1da0..0x3fff3b40 from 0x402fcdac), which
+  is exactly what the stub was copying. The copy was redundant and it is now
+  removed, so nothing between 'S' and the jump stores to a computed address.
+- The stub now prints the three descriptor words as hex before jumping, so
+  the chip's own view of 0x40201000 is visible on the wire: expected
+  "D3ffe8000402f300c0000bb40".
+- The print is a macro, not a subroutine: `call0 label` assembles to an l32r
+  of the label address, and instruction RAM cannot load a literal, so the
+  call would have faulted or jumped nowhere. The stub has no l32r at all.
+- Image: stub segment 0x40100000 length 0x190, flash part 1,039,180 bytes,
+  checksum valid, sha256
+  1e55f2d9fbdf8c36ebcf16c2742c910bfa3e56f43d39db67c85c48184ca734e9. The ROM
+  boot line says "len 400" for this one, which identifies it on the board.

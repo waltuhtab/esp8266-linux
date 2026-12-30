@@ -817,3 +817,24 @@ from `memblock_end_of_DRAM()`; those two are where to look first, and the
 If the span turns out to be right and 64 bytes per page is simply too much for
 24 KiB of RAM, the answer is a smaller struct page (SLUB_TINY is already on) or
 a static mem_map, not more memory.
+
+## 2026-12-30 02:31 EET: past the memory map, stopped by percpu
+
+`CONFIG_ARCH_FORCE_MAX_ORDER=10` rounds the node's start down to a
+MAX_ORDER_NR_PAGES boundary. RAM begins at PFN 262,120, which rounds down 488
+pages, so the mem_map was sized for 508 pages instead of 20: 32 KB against about
+14 KB free. With `CONFIG_ARCH_FORCE_MAX_ORDER=4` (and PAGE_BLOCK_MAX_ORDER 4)
+the map is a few hundred bytes and the boot continues:
+
+    Initmem setup node 0 [mem 0x000000003ffe8000-0x000000003fffbfff]
+    On node 0, zone Normal: 4 pages in unavailable ranges
+    Kernel panic - not syncing: Failed to allocate memory for percpu areas.
+
+So the next wall is the percpu first chunk. The kernel wants the dynamic percpu
+reserve, tens of kilobytes, out of the ~12 KB that is left after the image, the
+mem_map and the reserved ranges.
+
+This is the RAM wall arriving from a fourth direction, and each of the last
+three is smaller than the one before it. Nothing here is a port bug: the kernel
+is behaving correctly and running out of memory, which is what the numbers said
+it would do.

@@ -888,3 +888,14 @@ the console. Every silent stop in this log is now impossible.
 Next: `bootstrap` in mm/slub.c is copying into a cache it did not get. The
 likely reason is that the boot cache allocation failed for want of memory and
 the failure was not checked, which is the RAM wall again but now with a PC.
+
+### Lead for the next run
+
+`0x402f07d4` resolves to `bootstrap` in mm/slub.c, and the 7.x allocator here
+uses "barns" and "sheaves": `bootstrap_cache_sheaves()` walks
+`slab_barn_nodes` and `for_each_possible_cpu()`, allocating a `node_barn` per
+node and a `slub_percpu_sheaves` per CPU, and it does `panic("Out of memory
+when creating kmem_cache %s")` on failure, which has not been reached. So the
+copy to NULL happens before that check, inside `barn_init()` or
+`__alloc_empty_sheaf()`, both of which take a pointer this code assumes is
+non-NULL. Read those two first.

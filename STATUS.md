@@ -859,3 +859,32 @@ ones were: a marker before and after each step.
 
 That warning line is expected with a 4 KB unit and is not the failure: the
 allocator printed the chunk it created immediately after it.
+
+## 2026-12-30 02:38 EET: past percpu, into the allocator, and now the faults report
+
+`PERCPU_DYNAMIC_EARLY_SIZE` was the second half of the percpu wall: the setup
+check refuses a chunk smaller than 20 KB even though the allocator itself built
+the 4 KB one. With both constants at 4 KB (`patches/esp8266-port/percpu-4k.patch`)
+the boot runs on:
+
+    On node 0, zone Normal: 4 pages in unavailable ranges
+    Kernel command line: console=ttyS0,115200n8
+    printk: log buffer data + meta data: 1024 + 3200 = 4224 bytes
+    Dentry cache hash table entries: 128 (order: 0, 512 bytes, linear)
+    Inode-cache hash table entries: 128 (order: 0, 512 bytes, linear)
+    Built 1 zonelists, mobility grouping off.  Total pages: 20
+    mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+    Unable to handle kernel paging request at virtual address 00000000
+     pc = 402ce055, ra = 402f07d4
+    Oops: sig: 11
+
+That is the slab allocator's own bootstrap: `0x402ce055` is the first store in
+`__memcpy`, and the return address `0x402f07d4` is in `bootstrap` (mm/slub.c),
+so a copy is being made to a NULL destination during cache creation.
+
+The important part is that the Oops is reported at all: PC, RA and cause reach
+the console. Every silent stop in this log is now impossible.
+
+Next: `bootstrap` in mm/slub.c is copying into a cache it did not get. The
+likely reason is that the boot cache allocation failed for want of memory and
+the failure was not checked, which is the RAM wall again but now with a PC.

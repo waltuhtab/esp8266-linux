@@ -1,0 +1,25 @@
+--- a/include/linux/percpu.h
++++ b/include/linux/percpu.h
+@@ -22,7 +22,9 @@
+ #endif
+ 
+ /* minimum unit size, also is the maximum supported allocation size */
+-#define PCPU_MIN_UNIT_SIZE		PFN_ALIGN(32 << 10)
++/* ESP8266: 80 KiB of DRAM in total, so the first chunk has to fit
++ * in a few kilobytes rather than the usual 32. */
++#define PCPU_MIN_UNIT_SIZE		PFN_ALIGN(4 << 10)
+ 
+ /* minimum allocation size and shift in bytes */
+ #define PCPU_MIN_ALLOC_SHIFT		2
+@@ -68,9 +70,9 @@
+  * intelligent way to determine this would be nice.
+  */
+ #if BITS_PER_LONG > 32
+-#define PERCPU_DYNAMIC_RESERVE		(28 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#define PERCPU_DYNAMIC_RESERVE		(4 << PERCPU_DYNAMIC_SIZE_SHIFT)
+ #else
+-#define PERCPU_DYNAMIC_RESERVE		(20 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#define PERCPU_DYNAMIC_RESERVE		(4 << PERCPU_DYNAMIC_SIZE_SHIFT)
+ #endif
+ 
+ extern void *pcpu_base_addr;

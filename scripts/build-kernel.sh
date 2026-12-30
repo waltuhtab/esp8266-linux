@@ -57,6 +57,9 @@ cp $TOP/kernel/printk/printk.c $KERNEL/kernel/printk/printk.c
 # printk.c, so they are skipped.
 (cd $KERNEL && patch -p1 --batch --forward < $TOP/patches/size-tuning.patch) || true
 
+# The percpu first chunk has to fit in a few kilobytes on this chip.
+(cd $KERNEL && patch -p1 --batch --forward < $TOP/patches/esp8266-port/percpu-4k.patch) || true
+
 MAKE_ARGS="ARCH=xtensa CROSS_COMPILE=xtensa-esp-elf- KCFLAGS=-I$SDKINC KAFLAGS=-I$SDKINC KCPPFLAGS=-I$SDKINC"
 make -C $KERNEL $MAKE_ARGS ${1:-esp8266_defconfig}
 make -C $KERNEL $MAKE_ARGS -j$(nproc) vmlinux

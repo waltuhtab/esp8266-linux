@@ -16,13 +16,21 @@ TC=${TC:-/tmp/tc/xtensa-esp-elf}
 SDKINC=${SDKINC:-/tmp/lx106inc}
 export PATH=$TC/bin:$PATH
 export XTENSA_GNU_CONFIG=$TC/lib/xtensa_esp8266.so
+# bison from an extracted package (see scripts/setup-build-env.sh) needs its
+# data directory pointed at explicitly.
+if [ -d /tmp/sysroot/usr/share/bison ] && [ ! -d /usr/share/bison ]; then
+	export BISON_PKGDATADIR=/tmp/sysroot/usr/share/bison
+fi
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 
 mkdir -p $KERNEL/arch/xtensa/variants/lx106/include/variant
 cp $TOP/patches/variant-lx106/include/variant/*.h \
    $KERNEL/arch/xtensa/variants/lx106/include/variant/
 mkdir -p $KERNEL/arch/xtensa/configs
-cp $TOP/configs/*.defconfig $KERNEL/arch/xtensa/configs/
+# Named one by one: a glob here depends on how the checkout is mounted, and
+# a mount that does not expand it silently skips the config.
+cp $TOP/configs/esp8266_defconfig $TOP/configs/lx106_defconfig \
+   $KERNEL/arch/xtensa/configs/
 
 # The patch paths carry no leading directory, so -p0.
 (cd $KERNEL && patch -p0 --batch --forward < $TOP/patches/esp8266-port/kernel-tree.patch) || true

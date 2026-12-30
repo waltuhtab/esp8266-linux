@@ -838,3 +838,24 @@ This is the RAM wall arriving from a fourth direction, and each of the last
 three is smaller than the one before it. Nothing here is a port bug: the kernel
 is behaving correctly and running out of memory, which is what the numbers said
 it would do.
+
+## 2026-12-30 02:34 EET: past percpu, and silent again
+
+The percpu first chunk wanted 32 KB: `setup_per_cpu_areas()` on UP rounds
+`max(PCPU_MIN_UNIT_SIZE, PERCPU_DYNAMIC_RESERVE)` up to a power of two, and both
+were 32 KB and 20 KB. With `PCPU_MIN_UNIT_SIZE` 4 KB and `PERCPU_DYNAMIC_RESERVE`
+4 KB (`include/linux/percpu.h`), the chunk fits and the boot continues:
+
+    On node 0, zone Normal: 4 pages in unavailable ranges
+    percpu: failed to initialize, ai->dyn_size < PERCPU_DYNAMIC_EARLY_SIZE
+    percpu: cpu_possible_mask=1
+    pcpu-alloc: s0 r0 d4096 u4096 alloc=1*4096
+    pcpu-alloc: [0] 0
+
+and then silence: no panic, no fault dump, no reset. The next work in
+start_kernel is sched_init/mm_init, and this stop is a hang or a fault whose
+handler cannot report, which now has to be told apart the same way the earlier
+ones were: a marker before and after each step.
+
+That warning line is expected with a 4 KB unit and is not the failure: the
+allocator printed the chunk it created immediately after it.

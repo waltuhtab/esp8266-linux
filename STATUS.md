@@ -799,3 +799,21 @@ is also the RAM wall again, from a new direction.
 
 The diagnostic markers are still in the tree, so the boot log is noisy. They
 should come out now that the fault is found.
+
+### The next wall, with the number that names it
+
+    Failed to allocate 32768 bytes for node 0 memory map
+
+32768 is 512 pages at 64 bytes of struct page, so the allocator thinks node 0
+spans 512 pages, 2 MiB. The board's usable RAM is 0x3ffe8000-0x3fffbfff, 24 KiB,
+which is 6 pages, and `Zone ranges` in the same log says so. Something upstream
+of `free_area_init()` is sizing the node for far more memory than the chip has,
+or placing it at PFN 0. `arch/xtensa/mm/init.c` sets `min_low_pfn` from
+`memblock_start_of_DRAM()` clamped up to `PFN_UP(PHYS_OFFSET)` and `max_pfn`
+from `memblock_end_of_DRAM()`; those two are where to look first, and the
+`PFN_PHYS`/`PHYS_PFN` identity for this port is the thing to check, since
+`PAGE_OFFSET` and `PHYS_OFFSET` are both 0x3ffe8000 on a no-MMU build.
+
+If the span turns out to be right and 64 bytes per page is simply too much for
+24 KiB of RAM, the answer is a smaller struct page (SLUB_TINY is already on) or
+a static mem_map, not more memory.

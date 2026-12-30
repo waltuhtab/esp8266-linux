@@ -47,15 +47,25 @@ static u64 notrace esp8266_sched_clock_read(void)
 static void esp8266_marker_putc(void __iomem *fifo, char c)
 {
 	unsigned int count;
+	int i;
 
 	/* Wait for room. Without this the markers overwrite each other in the
 	 * 128-byte TX FIFO: the first image that printed eight hex digits per
-	 * marker lost the middle of its output that way. */
-	do {
+	 * marker lost the middle of its output that way.
+	 *
+	 * And wait for the FIFO to be empty, not merely for room. The console
+	 * init rewrites CONF0 and CLKDIV later in the boot, and every byte still
+	 * sitting in the FIFO at that moment never reaches the wire. That is why
+	 * the markers between head.S's 'U' and printk's 'p' - A, the digits 1-9,
+	 * and the vsnprintf probes - have never appeared in any capture. A bound
+	 * keeps a UART that stops counting from hanging the boot. */
+	for (i = 0; i < 200000; i++) {
 		count = (readl((void __iomem *)ESP8266_UART0_PADDR
 			       + ESP8266_UART_STATUS)
 			 >> ESP8266_UART_TXFIFO_S) & ESP8266_UART_TXFIFO_CNT;
-	} while (count > 100);
+		if (count == 0)
+			break;
+	}
 
 	writel(c, fifo);
 }
@@ -142,14 +152,25 @@ static void __init esp8266_probe_vsnprintf(void)
 	 * something other than "51 5a" ("Q", "Z"), the byte load out of flash
 	 * is the problem and no amount of vsnprintf work will fix it.
 	 */
+	/* The fault test, before anything that touches flash data.
+	 *
+	 * A store into instruction RAM raises StoreProhibited (29) on this
+	 * chip, which the probe of 2026-12-24 already proved. W then Y means
+	 * the store did not fault. W then nothing means it did, and this
+	 * kernel never reports it, which would make every silent stop in this
+	 * log a fault rather than a hang - including the byte load out of the
+	 * flash window that stops the probes. */
+	esp8266_early_marker('W');
 	{
-		volatile const char *flash = "QZ";
+		volatile unsigned long v;
 
-		esp8266_early_marker('M');
-		esp8266_marker_hex((unsigned char)flash[0], 2);
-		esp8266_marker_hex((unsigned char)flash[1], 2);
-		esp8266_early_marker('N');
+		/* Address 0x100 is in no device and no RAM: on this no-MMU
+		 * core a load there has to raise LoadStoreError or a bus error,
+		 * which is the fault the exception path is supposed to report. */
+		v = *(volatile unsigned long *)0x100UL;
+		esp8266_marker_hex(v, 2);
 	}
+	esp8266_early_marker('Y');
 
 	esp8266_early_marker('P');
 
@@ -199,13 +220,29 @@ void __init platform_init(bp_tag_t *bp)
 	 * so what is left for the allocator is the gap between the end of the
 	 * kernel's bss and the ROM's 16 KiB. */
 	extern unsigned long ccount_freq;
+	int k;
+
+	/* Brackets. Four bursts of the same letter, one at the top of
+	 * platform_init and one after each step, so a capture says exactly
+	 * which step swallows output instead of only that something did. */
+	for (k = 0; k < 8; k++)
+		esp8266_early_marker('Z');
 
 	memblock_add(ESP8266_DRAM_START, ESP8266_DRAM_END - ESP8266_DRAM_START);
+	for (k = 0; k < 8; k++)
+		esp8266_early_marker('E');
+
+	/* The probes run before sched_clock_register, because that call does a
+	 * pr_info, which is the first printk in the boot and the one that dies:
+	 * nothing after it has ever reached the wire. */
+	esp8266_probe_vsnprintf();
+	for (k = 0; k < 8; k++)
+		esp8266_early_marker('F');
 
 	ccount_freq = ESP8266_CPU_CLOCK;
 	sched_clock_register(esp8266_sched_clock_read, 32, ccount_freq);
-
-	esp8266_probe_vsnprintf();
+	for (k = 0; k < 8; k++)
+		esp8266_early_marker('G');
 
 	esp8266_early_marker('A');	/* init_arch reached, memory declared */
 }

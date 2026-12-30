@@ -651,3 +651,70 @@ W, stores to instruction RAM (StoreProhibited, 29 - proven on this chip on
 Everything in the reading table above. The probe images are built, checked for
 layout, and committed; nothing in the printk path was changed, because without
 board output a change would be a guess dressed as a fix.
+
+## 2026-12-30 02:22 EET: the board says the stop is a flash data read, not vsnprintf
+
+Board evidence, five flashes, every claim below from a capture rather than from
+reading code. Output is at **74880**, not 115200: the driver computes the
+divisor from `ESP8266_UART_CLK` = 80 MHz but this board's UART clock is 52 MHz,
+and 80e6/115200 = 694 is the same divisor the ROM uses for 74880 at 52 MHz. A
+capture at 115200 shows byte soup.
+
+Reset: a single RTS pulse does **not** reset this board. esptool's combined
+DTR/RTS sequence does. `reset_variants.py` in the hands repo records which of
+four sequences moved it.
+
+### The first printk is not the banner
+
+platform_init bracketed with marker bursts (Z at the top, E after memblock_add,
+F after sched_clock_register):
+
+    JKUZ3ffe8fc0 ... Z3ffe8fc0 E3ffe8fc0 ... E3ffe8fc0
+    p3ffe8e50 q3ffe8e50 r3ffe8e50 i3ffe8db0 j3ffe8db0 u3ffe8db0 a3ffe8db0 b3ffe8db0
+
+Z prints, E prints, F never does. `sched_clock_register()` does a `pr_info`, so
+the first printk in this boot is that one, inside platform_init. Everything the
+log has recorded since Dec 25 as "the banner" is this printk. Marker A and the
+digits 1-9 have never appeared because the kernel never gets past this call, not
+because a terminal wrapped them.
+
+### The stop is the first 8-bit load out of the flash window
+
+Probes moved in front of sched_clock_register, so they run before any printk:
+
+    ... E3ffe8fc0 <newline> M3ffe8fc0 <nothing>
+
+The newline marker prints, M prints, and then the very next instruction, an
+`l8ui` from the "QZ" literal in .rodata at 0x402da8a9, stops the machine. With
+an explicitly 4-byte aligned address it stops the same way (marker H prints,
+nothing after). A 32-bit load from the same window works, which is why `l32r`,
+the boot descriptor read and the code fetch have always been fine.
+
+So on this chip the flash window answers 32-bit reads and does not answer 8-bit
+ones. Every `%s`, every `strcmp`, every char constant read out of `.rodata`
+lands on that. vsnprintf was only the first code to try it.
+
+### Faults are not reported, so the stop is invisible
+
+A load from address 0x100, which is in no device and no RAM, prints W and then
+nothing: no 'E' from do_unhandled, no dump, no reset. A store into instruction
+RAM at 0x40100200 does **not** fault (W then Y), so that older probe result
+does not hold on this board.
+
+The vector table itself is where it should be - `_vecbase` at 0x40202000 with a
+real `_KernelExceptionVector` at +0x30 - and head.S writes VECBASE from
+VECBASE_VADDR. So the next question is why control does not reach do_unhandled,
+and it has to be answered before any further stop can be read: right now a hang
+and a fault look identical on the wire.
+
+### What this means for the port
+
+`.rodata` is 77,424 bytes in the flash window against about 14,000 bytes spare
+in DRAM. If 8-bit flash reads cannot be made to work, `.rodata` has to leave the
+flash window, and it does not fit. That is the same shape of wall as the RAM
+ceiling, and it is now a measured one rather than an estimate. If the read does
+raise an exception that the handler can catch, emulating an 8-bit load out of
+the aligned word is a small handler and the layout survives. Which of those two
+it is depends on getting the exception path to report, which is the next step.
+
+Nothing above is a fix. The printk path is untouched and the crash is not solved.

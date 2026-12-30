@@ -596,15 +596,18 @@ The patch paths carry no leading directory, so the kernel-tree patch needs
 Both are 1,043,276 bytes, flash part 1,039,180, and fit the same window as the
 committed image. Neither has been on hardware.
 
-    probe-vsnprintf.bin   vsnprintf probed from platform_init, then the normal boot
-    probe-fault.bin       the same probes, then a deliberate fault
+    probe-vsnprintf.bin   sha256 ad255812a2ccbc8ab73c3bdd94066388a3bc7e2d79e0d010ba1a71854ea5729b
+    probe-fault.bin       sha256 9bd3b116c8eab3a32a7ae204590b896222008ae386308013324b7f4bd841226d
 
 **probe-vsnprintf.bin** runs inside `platform_init` after `memblock_add`, so the
 memory state is the one the banner printk sees. It prints one letter per step
 and, after each call, two hex bytes: the return value and the first byte
 vsnprintf left in the 16-byte buffer.
 
-    P    before any call
+    M    two byte loads straight out of a .rodata string in flash, no
+         vsnprintf involved; the two hex numbers should read "51 5a" (Q, Z)
+    N    the byte loads returned
+    P    before any vsnprintf call
     Q    "%c", the char taken from a volatile variable
     R    "%s", the pointer taken from a volatile variable
     S    "%s" of linux_banner, the exact string the banner printk passes
@@ -618,6 +621,12 @@ pass here means the variadic entry is not the problem.
 
 Reading it:
 
+    stops after M, or prints   a byte load out of the flash window does not
+    something other than      work in this kernel, and every %-conversion path
+    51 5a                     reads its format string that way. This is the one
+                              that matters most: it is the only probe that does
+                              not go through vsnprintf, so it separates "flash
+                              data reads are broken" from "vsnprintf is broken"
     stops after P            vsnprintf is broken before any conversion
     stops after Q            %c works; the %s path or string() is what fails
     stops after R            reading linux_banner out of flash is what fails

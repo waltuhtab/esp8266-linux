@@ -134,6 +134,23 @@ static void __init esp8266_probe_vsnprintf(void)
 	int n;
 
 	esp8266_early_marker('\n');
+
+	/*
+	 * Before vsnprintf is called at all: two byte loads straight out of a
+	 * string in .rodata, which is in the flash window. Every %-conversion
+	 * path reads the format string the same way, so if this hangs or prints
+	 * something other than "51 5a" ("Q", "Z"), the byte load out of flash
+	 * is the problem and no amount of vsnprintf work will fix it.
+	 */
+	{
+		volatile const char *flash = "QZ";
+
+		esp8266_early_marker('M');
+		esp8266_marker_hex((unsigned char)flash[0], 2);
+		esp8266_marker_hex((unsigned char)flash[1], 2);
+		esp8266_early_marker('N');
+	}
+
 	esp8266_early_marker('P');
 
 	memset(buf, 0, sizeof(buf));

@@ -11,6 +11,15 @@
  
  /* minimum allocation size and shift in bytes */
  #define PCPU_MIN_ALLOC_SHIFT		2
+@@ -54,7 +56,7 @@
+  * for this.  Keep PERCPU_DYNAMIC_RESERVE equal to or larger than
+  * PERCPU_DYNAMIC_EARLY_SIZE.
+  */
+-#define PERCPU_DYNAMIC_EARLY_SIZE	(20 << PERCPU_DYNAMIC_SIZE_SHIFT)
++#define PERCPU_DYNAMIC_EARLY_SIZE	(4 << PERCPU_DYNAMIC_SIZE_SHIFT)
+ 
+ /*
+  * PERCPU_DYNAMIC_RESERVE indicates the amount of free area to piggy
 @@ -68,9 +70,9 @@
   * intelligent way to determine this would be nice.
   */

@@ -1000,7 +1000,7 @@ static void __init print_kernel_cmdline(const char *cmdline)
 /* TEMPORARY diagnostics: a byte straight to the UART, so a stop in early
  * startup is visible before any console exists. */
 extern void esp8266_early_marker(char c);
-#define EARLY_MARK(c)	esp8266_early_marker(c)
+#define EARLY_MARK(c)	do { } while (0)
 #else
 #define EARLY_MARK(c)	do { } while (0)
 #endif

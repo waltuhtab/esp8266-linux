@@ -1,3 +1,10 @@
+> **Status, Dec 30 2026: the kernel boots on the board.** It reaches
+> `start_kernel`, prints the banner and the memory layout, builds zonelists, and
+> panics in the slab allocator bootstrap with `Out of memory when creating slab
+> kmalloc-96`. Read the top of [STATUS.md](STATUS.md) first: it has the capture,
+> the four fixes that got it there, the numbers behind the wall it is against,
+> and how to build and flash. The sections below are the history that led here.
+
 # esp8266-linux
 
 Running Unix on an ESP8266EX (ESP-12E, Xtensa LX106, ~80 KB usable DRAM,

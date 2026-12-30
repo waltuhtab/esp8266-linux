@@ -144,6 +144,7 @@ void __init esp8266_uart_init(void)
 {
 	void __iomem *iomux;
 	unsigned int mux, div;
+	int i;
 
 	esp8266_uart_base = ioremap(ESP8266_UART0_PADDR, ESP8266_UART0_SIZE);
 	iomux = ioremap(ESP8266_IOMUX_PADDR, 0x100);
@@ -157,6 +158,15 @@ void __init esp8266_uart_init(void)
 	writel(mux & ~ESP8266_IOMUX_FUNC_MASK, iomux + ESP8266_IOMUX_U0TXD);
 	mux = readl(iomux + ESP8266_IOMUX_U0RXD);
 	writel(mux & ~ESP8266_IOMUX_FUNC_MASK, iomux + ESP8266_IOMUX_U0RXD);
+
+	/* Let anything already queued reach the wire before the registers are
+	 * touched. Rewriting CONF0 with bytes in the TX FIFO drops them, which
+	 * is what swallowed every marker printed before this point. */
+	for (i = 0; i < 200000; i++) {
+		if (((esp8266_uart_read(ESP8266_UART_STATUS)
+		      >> ESP8266_UART_TXFIFO_S) & ESP8266_UART_TXFIFO_CNT) == 0)
+			break;
+	}
 
 	/* 8N1: CONF0 bits 2-3 are the data length (3 = 8 bits), bits 4-5 the
 	 * stop bit count (1). Reset value already is 8N1; set it so the driver

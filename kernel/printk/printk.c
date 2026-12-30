@@ -59,7 +59,7 @@
 /* TEMPORARY diagnostics: a byte straight to the UART, safe to call from
  * inside printk because it does not go through printk. */
 extern void esp8266_early_marker(char c);
-#define EARLY_MARK(c)	esp8266_early_marker(c)
+#define EARLY_MARK(c)	do { } while (0)
 #else
 #define EARLY_MARK(c)	do { } while (0)
 #endif

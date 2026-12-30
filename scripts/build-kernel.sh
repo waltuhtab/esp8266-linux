@@ -60,6 +60,9 @@ cp $TOP/kernel/printk/printk.c $KERNEL/kernel/printk/printk.c
 # The percpu first chunk has to fit in a few kilobytes on this chip.
 (cd $KERNEL && patch -p1 --batch --forward < $TOP/patches/esp8266-port/percpu-4k.patch) || true
 
+# The slab bootstrap copies into a relocation that can fail for want of memory.
+(cd $KERNEL && patch -p1 --batch --forward < $TOP/patches/esp8266-port/slub-bootstrap-nomem.patch) || true
+
 MAKE_ARGS="ARCH=xtensa CROSS_COMPILE=xtensa-esp-elf- KCFLAGS=-I$SDKINC KAFLAGS=-I$SDKINC KCPPFLAGS=-I$SDKINC"
 make -C $KERNEL $MAKE_ARGS ${1:-esp8266_defconfig}
 make -C $KERNEL $MAKE_ARGS -j$(nproc) vmlinux

@@ -1,3 +1,125 @@
+# esp8266-linux
+
+Running Linux on an ESP8266EX (ESP-12E, Xtensa LX106, 80 KiB of data RAM, 32 KiB
+of instruction RAM, 4 MB of SPI flash behind a 1 MiB cache window).
+
+**Read this section first; the dated log below it is the working record.**
+
+## Where it stands, Dec 30 2026
+
+The kernel builds, flashes and boots on the board. It runs `start_kernel` as far
+as the slab allocator and then panics:
+
+    Linux version 7.3.10 ... #23
+    printk: legacy console [ttyS0] enabled
+    virtual kernel memory layout:
+        lowmem  : 0x3ffe8000 - 0x3fffc000  (    0 MB)
+        .text   : 0x40201020 - 0x402d14a7  (  833 kB)
+        .rodata : 0x402d2000 - 0x402e6000  (   80 kB)
+        .data   : 0x3ffe8000 - 0x3fff1c00  (   39 kB)
+        .init   : 0x3fff1c00 - 0x3fff3cc0  (    8 kB)
+        .bss    : 0x3fff3cc0 - 0x3fff8950  (   19 kB)
+    Zone ranges:
+      Normal   [mem 0x000000003ffe8000-0x000000003fffbfff]
+    Initmem setup node 0 [mem 0x000000003ffe8000-0x000000003fffbfff]
+    On node 0, zone Normal: 4 pages in unavailable ranges
+    Kernel command line: console=ttyS0,115200n8
+    printk: log buffer data + meta data: 1024 + 3200 = 4224 bytes
+    Dentry cache hash table entries: 128 (order: 0, 512 bytes, linear)
+    Inode-cache hash table entries: 128 (order: 0, 512 bytes, linear)
+    Built 1 zonelists, mobility grouping off.  Total pages: 20
+    mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+    slub: no memory to relocate the boot cache, keeping the static one
+    Kernel panic - not syncing: Out of memory when creating slab kmalloc-96
+
+That log is a capture from the board, not a paste, and the image that produced
+it is `kernel-image-esp12e.bin` at the top of this repo.
+
+## The wall it is against, with numbers
+
+`Total pages: 20` is the whole machine: 80 KiB. The kernel's own statics take
+39 KiB of `.data` plus 19 KiB of `.bss`, `.init` holds 8 KiB more, and 4 pages
+(16 KiB) are reserved. What is left is `0x3fffc000 - 0x3fff8950` = 13,744
+bytes, about three pages.
+
+The slab allocator needs one `struct kmem_cache` and one first slab page for
+every kmalloc size, and there are thirteen of them, 8 bytes to 8 KiB. It creates
+four and dies on the fifth. So it wants roughly 13 pages, 52 KiB, where there
+are three.
+
+Closing that gap means taking `.data` plus `.bss` from 58 KiB down to about
+18 KiB. That is not trimming; it is deleting the kernel's static state, which is
+the line the Dec 25 log already drew: "at that point the label is wrong".
+
+## What was actually fixed on Dec 30 (all four are in the tree)
+
+1. `CONFIG_XTENSA_LOAD_STORE=y`. An 8-bit load out of the flash window raises
+   LoadStoreError on this chip. Without this option there is no handler for it
+   and `early_trap_init()` never runs either, so the exception vector jumped
+   through an uninitialised `excsave1` and **every fault was silent**. This one
+   option is why three days of diagnosis could not tell a fault from a hang, and
+   why the kernel stopped inside `vsnprintf` on Dec 25.
+2. `CONFIG_ARCH_FORCE_MAX_ORDER=4` and `CONFIG_PAGE_BLOCK_MAX_ORDER=4`. At 10,
+   the node's start is rounded down to a 512-page boundary and the page array
+   was sized for 508 pages, 32 KiB, instead of 20.
+3. `patches/esp8266-port/percpu-4k.patch`. The percpu first chunk wants
+   `max(PCPU_MIN_UNIT_SIZE, PERCPU_DYNAMIC_RESERVE)` rounded up, 32 KiB, and then
+   refuses anything under `PERCPU_DYNAMIC_EARLY_SIZE`, 20 KiB. All three are 4
+   KiB here.
+4. `patches/esp8266-port/slub-bootstrap-nomem.patch`. `bootstrap()` in
+   mm/slub.c copies into the result of `kmem_cache_zalloc(..., GFP_NOWAIT)`
+   without checking it, which faults at address 0 when memory runs out. It now
+   keeps the static boot cache instead.
+
+## Two things about the board that every log in this repo got wrong
+
+- **The console is 74880 baud, not 115200.** `ESP8266_UART_CLK` in
+  `include/platform/hardware.h` is 80 MHz but this board's UART clock is 52 MHz,
+  and 80e6/115200 = 694 is the divisor the ROM uses for 74880 at 52 MHz. A
+  capture at 115200 shows byte soup. Setting `ESP8266_UART_CLK` to 52000000
+  would make the source honest; it has not been changed.
+- **A single RTS pulse does not reset this board.** esptool's combined DTR/RTS
+  sequence does. `app_reset_capture.py` in the hands repo has the sequence that
+  works.
+
+## Building and flashing
+
+    sh scripts/setup-build-env.sh      # toolchain, kernel source, host tools
+    KERNEL=/tmp/linux-7.3.10 sh scripts/build-kernel.sh
+
+The build needs bison, flex and bc; `setup-build-env.sh` fetches them as Ubuntu
+packages and extracts them without root. It reproduces the recorded layout
+exactly: `__bss_stop` 0x3fff8950, flash part 1,039,564, image 1,043,660.
+
+Flashing, on the board's own PC:
+
+    python -m esptool --chip esp8266 --port COM10 --baud 460800 write-flash 0x0 kernel-image-esp12e.bin
+
+Reading it back needs 74880 baud, and the flash can be verified against the file
+with `read-flash 0x0 0x100000` and a byte compare.
+
+## What is proven, and what is not
+
+Proven from captures: the ROM hands over, the cache maps, the stub runs, the
+kernel reaches `start_kernel`, prints the banner and the memory layout, builds
+zonelists, and panics in the slab bootstrap. Faults report PC, RA and cause.
+vsnprintf and the 8-byte printk prefix buffer are correct.
+
+Not proven: anything past the slab bootstrap. Nobody has seen a shell, a
+filesystem, a tty or userspace on this chip. The three editions the owner asked
+for (internet, bare bones, no internet) do not exist and cannot exist until the
+kernel gets past the allocator.
+
+## The honest summary
+
+Linux gets further on this chip than the Dec 25 notes thought possible, and it
+now stops at a wall that is measured rather than estimated: the allocator's own
+bookkeeping needs more RAM than the chip has. Getting past it is not a bug fix.
+It would mean a kernel whose static state is a third of what it is now, which is
+a different project from porting Linux.
+
+---
+
 # Where this stands, Dec 24 2026
 
 ## Built and checkable today

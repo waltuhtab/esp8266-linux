@@ -1,0 +1,21 @@
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -8647,6 +8647,18 @@
+ 	struct kmem_cache *s = kmem_cache_zalloc(kmem_cache, GFP_NOWAIT);
+ 	struct kmem_cache_node *n;
+ 
++	/*
++	 * ESP8266: 80 KiB of DRAM, so a 10 KiB relocation of the boot cache
++	 * can genuinely fail. Upstream assumes it cannot and copies into the
++	 * result unconditionally, which faults at address 0 on this board.
++	 * The static cache is already working - it is what allocated everything
++	 * up to this point - so keeping it is the safe answer.
++	 */
++	if (!s) {
++		pr_warn("slub: no memory to relocate the boot cache, keeping the static one\n");
++		return static_cache;
++	}
++
+ 	memcpy(s, static_cache, kmem_cache->object_size);
+ 
+ 	for_each_kmem_cache_node(s, node, n) {

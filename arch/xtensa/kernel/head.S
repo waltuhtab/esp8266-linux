@@ -136,7 +136,6 @@ ENTRY(_startup)
 	wsr	a2, vecbase
 #endif
 
-	/* 'K': the jump into the kernel worked and this code is running. */
 	esp_marker 0x4b
 
 	/* Clear debugging registers. */
@@ -294,7 +293,6 @@ ENTRY(_startup)
 	movi	abi_arg0, 0
 	xsr	abi_arg0, excsave1
 
-	/* 'U': the data sections are unpacked and the stack is set. */
 	esp_marker 0x55
 
 	/* init_arch kick-starts the linux kernel */

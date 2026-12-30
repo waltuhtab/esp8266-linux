@@ -12,6 +12,7 @@
 #include <linux/memblock.h>
 #include <linux/io.h>
 #include <linux/sched_clock.h>
+#include <linux/string.h>
 
 #include <asm/timex.h>
 #include <linux/kernel.h>
@@ -21,6 +22,7 @@
 #include <platform/hardware.h>
 
 extern void esp8266_console_init(void);
+extern const char linux_banner[];
 
 /*
  * TEMPORARY diagnostics.
@@ -75,6 +77,99 @@ void esp8266_early_marker(char c)
 	}
 	esp8266_marker_putc(fifo, ' ');
 }
+
+/* A bare hex number, no stack pointer, so a probe result stays one short token. */
+static void esp8266_marker_hex(unsigned long v, int digits)
+{
+	void __iomem *fifo = (void __iomem *)ESP8266_UART0_PADDR + ESP8266_UART_FIFO;
+	int i;
+
+	for (i = (digits - 1) * 4; i >= 0; i -= 4) {
+		unsigned int nib = (v >> i) & 0xf;
+
+		esp8266_marker_putc(fifo, nib < 10 ? '0' + nib : 'a' + nib - 10);
+	}
+	esp8266_marker_putc(fifo, ' ');
+}
+
+/*
+ * Probe vsnprintf from platform_init, before the banner, so the three things
+ * this build's vsnprintf newly does can each be cleared or blamed on its own:
+ * a byte load out of .rodata, an indirect jump through a jump table in
+ * .rodata, and a read of the stack canary in .bss.
+ *
+ * The volatile pointers are load-bearing. With constant arguments gcc folds
+ * snprintf into a memcpy and the call disappears from the image.
+ *
+ * P before any call, then for each call its letter and two numbers: the
+ * return value and the first byte vsnprintf left in the buffer.
+ *   Q  "%c" with the char from a volatile variable
+ *   R  "%s" with the pointer from a volatile variable
+ *   S  "%s" of linux_banner, the string the banner printk passes
+ *   T  all three returned
+ */
+/*
+ * Same shape as the printk path: a variadic entry, va_start, then vsnprintf.
+ * Going through vsnprintf directly would mean building a va_list by hand;
+ * going through snprintf would let gcc fold the call away.
+ */
+static int __init esp8266_vsnprintf_va(char *buf, size_t n, const char *fmt, ...)
+{
+	va_list ap;
+	int ret;
+
+	va_start(ap, fmt);
+	ret = vsnprintf(buf, n, fmt, ap);
+	va_end(ap);
+
+	return ret;
+}
+
+static void __init esp8266_probe_vsnprintf(void)
+{
+	char buf[16];
+	volatile char c = 'X';
+	volatile const char *local = "L";
+	volatile const char *banner = linux_banner;
+	int n;
+
+	esp8266_early_marker('\n');
+	esp8266_early_marker('P');
+
+	memset(buf, 0, sizeof(buf));
+	n = esp8266_vsnprintf_va(buf, sizeof(buf), "%c", (char)c);
+	esp8266_early_marker('Q');
+	esp8266_marker_hex((unsigned long)n, 2);
+	esp8266_marker_hex((unsigned char)buf[0], 2);
+
+	memset(buf, 0, sizeof(buf));
+	n = esp8266_vsnprintf_va(buf, sizeof(buf), "%s", (const char *)local);
+	esp8266_early_marker('R');
+	esp8266_marker_hex((unsigned long)n, 2);
+	esp8266_marker_hex((unsigned char)buf[0], 2);
+
+	memset(buf, 0, sizeof(buf));
+	n = esp8266_vsnprintf_va(buf, sizeof(buf), "%s", (const char *)banner);
+	esp8266_early_marker('S');
+	esp8266_marker_hex((unsigned long)n, 2);
+	esp8266_marker_hex((unsigned char)buf[0], 2);
+	esp8266_marker_hex((unsigned char)buf[1], 2);
+	esp8266_early_marker('T');
+
+	/*
+	 * Optional second experiment, built with -DESP8266_PROBE_FAULT: prove
+	 * whether a fault on this kernel reaches do_unhandled() at all. A store
+	 * into instruction RAM raises StoreProhibited (29), which the probe on
+	 * 2026-12-24 already proved on this chip. W then Y means the store did
+	 * not fault; W then nothing means it did, and the exception path never
+	 * reported it.
+	 */
+#ifdef ESP8266_PROBE_FAULT
+	esp8266_early_marker('W');
+	*(volatile unsigned long *)0x40100200 = 0x5a5a5a5a;
+	esp8266_early_marker('Y');
+#endif
+}
 extern void esp8266_uart_start_rx(void);
 extern int esp8266_console_chardev_init(void);
 
@@ -92,6 +187,8 @@ void __init platform_init(bp_tag_t *bp)
 
 	ccount_freq = ESP8266_CPU_CLOCK;
 	sched_clock_register(esp8266_sched_clock_read, 32, ccount_freq);
+
+	esp8266_probe_vsnprintf();
 
 	esp8266_early_marker('A');	/* init_arch reached, memory declared */
 }

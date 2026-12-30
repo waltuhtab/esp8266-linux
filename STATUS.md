@@ -541,3 +541,104 @@ older snapshots kept for history; do not edit or build from them.
     scripts/{mkimage.py,elf2bflt.py}
     userspace/{hello.c,flat.ld,build.sh}
     kernel-image-esp12e.bin          (the image whose output is quoted above)
+
+## 2026-12-30 02:05 EET: the build reproduces here, and two probe images are ready
+
+The board could not be reached tonight, so nothing in this section is a board
+result. Every number below was measured in this environment, and the crash is
+**not** fixed: it is where the 2026-12-25 section left it.
+
+### Why there is no board output
+
+The serial line produced zero bytes in every test, including a 45-second
+passive listen at 74880, with DTR and RTS never touched, while the owner pressed
+the module's reset button by hand. esptool could not sync with the ROM
+bootloader either - "Failed to connect to ESP8266: No serial data received" -
+with its own reset sequence and again with `--before no-reset`. All four
+DTR/RTS polarity combinations as reset edges gave zero bytes, as did passive
+listens at 74880, 115200 and 9600.
+
+A reset prints the mask ROM's own boot line at 74880 whatever is in flash, so
+the chip is not being reset, its TX is not reaching the adapter's RX, or it is
+not powered. That is a hand-on-hardware question, not a software one.
+
+### The build reproduces the recorded image's layout
+
+Clean linux-7.3.10 tarball, xtensa-esp-elf 16.2.0 (`esp-16.2.0_20261109`) with
+the esp8266 dynconfig, `configs/esp8266_defconfig`:
+
+    __bss_stop          0x3fff8950    recorded 0x3fff8950 (14,000 spare)
+    flash part          1,039,180     recorded 1,039,180 of 1,048,576
+    image               1,043,276     recorded 1,043,276
+    __stack_chk_guard   0x3fff4044    recorded 0x3fff4044
+    text/data/bss       984,159 / 49,148 / 19,984
+
+The bytes are not identical to the committed image: 46,326 of them differ,
+starting at offset 0x2128, which is what the embedded build version string and
+the displacements after it do. Layout and every size match.
+
+### Two bugs in the rebuild recipe, both now fixed in scripts/build-kernel.sh
+
+1. It copied the platform sources from `patches/esp8266-port/`, which the
+   section above calls stale snapshots, instead of the authoritative files at
+   the top of this repo. A fresh clone built a different kernel.
+2. It did not apply `patches/size-tuning.patch`. Without the five source cuts
+   (`IN_LOOKUP_SHIFT`, `UCOUNTS_HASHTABLE_BITS`, `CLK_HASH_BITS`,
+   `WAIT_TABLE_BITS`, `PAGE_WAIT_TABLE_BITS`) the image lands at
+   `__bss_stop = 0x3fffc010`, sixteen bytes past the 80 KiB window, and the
+   link-time ASSERT fails. With them it lands on 0x3fff8950, as recorded.
+
+The patch paths carry no leading directory, so the kernel-tree patch needs
+`-p0`, not `-p1`. On a bare host the build also needs bison, flex and bc.
+
+### The two images
+
+Both are 1,043,276 bytes, flash part 1,039,180, and fit the same window as the
+committed image. Neither has been on hardware.
+
+    probe-vsnprintf.bin   vsnprintf probed from platform_init, then the normal boot
+    probe-fault.bin       the same probes, then a deliberate fault
+
+**probe-vsnprintf.bin** runs inside `platform_init` after `memblock_add`, so the
+memory state is the one the banner printk sees. It prints one letter per step
+and, after each call, two hex bytes: the return value and the first byte
+vsnprintf left in the 16-byte buffer.
+
+    P    before any call
+    Q    "%c", the char taken from a volatile variable
+    R    "%s", the pointer taken from a volatile variable
+    S    "%s" of linux_banner, the exact string the banner printk passes
+    T    all three returned
+    A    the existing marker at the end of platform_init, then 1-9 and the rest
+
+The volatile pointers are load-bearing: with constant arguments gcc folds the
+call into a memcpy and it disappears from the image. The calls go through a
+variadic helper (`va_start` then `vsnprintf`), the same shape as printk, so a
+pass here means the variadic entry is not the problem.
+
+Reading it:
+
+    stops after P            vsnprintf is broken before any conversion
+    stops after Q            %c works; the %s path or string() is what fails
+    stops after R            reading linux_banner out of flash is what fails
+    stops after S            the calls returned; the failure is after them
+    reaches T then A, 1-9    vsnprintf works standalone, so the banner's death
+                             is in printk's own state: the 8-byte prefix_buf,
+                             the va_list across vprintk_emit/vprintk_store, or
+                             printk_parse_prefix
+
+**probe-fault.bin** answers the question the 2026-12-25 section could not: does a
+fault on this kernel reach `do_unhandled()` at all. After the probes it prints
+W, stores to instruction RAM (StoreProhibited, 29 - proven on this chip on
+2026-12-24), then prints Y.
+
+    W then Y       the store did not fault
+    W then nothing the store faulted and the exception path never reported it,
+                   which re-reads every silent stop in this log, including the
+                   one at c, as an unreported fault rather than a hang
+
+### What still needs the board
+
+Everything in the reading table above. The probe images are built, checked for
+layout, and committed; nothing in the printk path was changed, because without
+board output a change would be a guess dressed as a fix.

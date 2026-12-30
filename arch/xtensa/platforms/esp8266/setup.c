@@ -152,25 +152,24 @@ static void __init esp8266_probe_vsnprintf(void)
 	 * something other than "51 5a" ("Q", "Z"), the byte load out of flash
 	 * is the problem and no amount of vsnprintf work will fix it.
 	 */
-	/* The fault test, before anything that touches flash data.
-	 *
-	 * A store into instruction RAM raises StoreProhibited (29) on this
-	 * chip, which the probe of 2026-12-24 already proved. W then Y means
-	 * the store did not fault. W then nothing means it did, and this
-	 * kernel never reports it, which would make every silent stop in this
-	 * log a fault rather than a hang - including the byte load out of the
-	 * flash window that stops the probes. */
-	esp8266_early_marker('W');
+	/* The flash byte load first, because it is the thing under test. Then a
+	 * load from an address in no device and no RAM, which has to raise an
+	 * exception. Then the vsnprintf probes. */
 	{
-		volatile unsigned long v;
+		const char *s = "QQQQQQQQ";
+		unsigned long a = (unsigned long)s & ~3UL;
+		volatile unsigned char b;
+		volatile unsigned long w;
 
-		/* Address 0x100 is in no device and no RAM: on this no-MMU
-		 * core a load there has to raise LoadStoreError or a bus error,
-		 * which is the fault the exception path is supposed to report. */
-		v = *(volatile unsigned long *)0x100UL;
-		esp8266_marker_hex(v, 2);
+		esp8266_early_marker('H');
+		b = *(volatile unsigned char *)a;
+		esp8266_marker_hex(b, 2);
+
+		esp8266_early_marker('I');
+		w = *(volatile unsigned long *)a;
+		esp8266_marker_hex(w, 8);
 	}
-	esp8266_early_marker('Y');
+
 
 	esp8266_early_marker('P');
 
@@ -193,6 +192,16 @@ static void __init esp8266_probe_vsnprintf(void)
 	esp8266_marker_hex((unsigned char)buf[0], 2);
 	esp8266_marker_hex((unsigned char)buf[1], 2);
 	esp8266_early_marker('T');
+
+	/* Now the same call printk makes: the same 8-byte prefix_buf and the
+	 * same string. My probe used 16 bytes and passed, so if this stops, the
+	 * size of the buffer is what matters. */
+	memset(buf, 0, sizeof(buf));
+	n = esp8266_vsnprintf_va(buf, 8, "%s", (const char *)banner);
+	esp8266_early_marker('U');
+	esp8266_marker_hex((unsigned long)n, 2);
+	esp8266_marker_hex((unsigned char)buf[0], 2);
+	esp8266_marker_hex((unsigned char)buf[1], 2);
 
 	/*
 	 * Optional second experiment, built with -DESP8266_PROBE_FAULT: prove

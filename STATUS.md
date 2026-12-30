@@ -718,3 +718,84 @@ the aligned word is a small handler and the layout survives. Which of those two
 it is depends on getting the exception path to report, which is the next step.
 
 Nothing above is a fix. The printk path is untouched and the crash is not solved.
+
+## 2026-12-30 02:27 EET: it boots. The printk crash was a missing config option.
+
+**The fix is one line: `CONFIG_XTENSA_LOAD_STORE=y`.**
+
+An 8-bit load out of the flash window raises LoadStoreError on this chip. The
+kernel has a handler for that, `fast_load_store`, but it is compiled in only
+when `CONFIG_XTENSA_LOAD_STORE` is set, and it was off. The same option is what
+makes `early_trap_init()` run at all (`arch/xtensa/kernel/setup.c`: it is called
+for KASAN or XTENSA_LOAD_STORE), and that is what installs the exception table
+pointer into `excsave1`. With the option off, the exception vector jumped
+through an uninitialised table pointer, which is why every fault in this log was
+silent and why 'E' from do_unhandled never appeared.
+
+With it on, the emulation handles the byte loads, and everything that was
+blocked on them runs.
+
+### Board output, this image, 74880 baud, unabridged
+
+    ets Jan  8 2013,rst cause:2, boot mode:(3,6)
+    load 0x40100000, len 432, room 16
+    tail 0
+    chksum 0x3f
+    csum 0x3f
+    SD3ffe8000402f300c0000be80
+    ... markers ...
+    sched_clock: 32 bits at 80MHz, resolution 12ns, wraps every 26843545593ns
+    Linux version 7.3.10 (sandbox@modal) (xtensa-esp-elf-gcc (crosstool-NG
+      esp-16.2.0_20261109) 16.2.0, GNU ld 2.47.20260726) #17 Wed Dec 30 02:25:34 EET 2026
+    config ID: c28cdafa:1082b6f6
+    printk: legacy console [ttyS0] enabled
+    virtual kernel memory layout:
+        lowmem  : 0x3ffe8000 - 0x3fffc000  (    0 MB)
+        .text   : 0x40201020 - 0x402d167f  (  833 kB)
+        .rodata : 0x402d2000 - 0x402e6000  (   80 kB)
+        .data   : 0x3ffe8000 - 0x3fff1dc0  (   39 kB)
+        .init   : 0x3fff1dc0 - 0x3fff3e80  (    8 kB)
+        .bss    : 0x3fff3e80 - 0x3fff8950  (   18 kB)
+    Zone ranges:
+      Normal   [mem 0x000000003ffe8000-0x000000003fffbfff]
+    Movable zone start for each node
+    Early memory node ranges
+      node   0: [mem 0x000000003ffe8000-0x000000003fffbfff]
+    Initmem setup node 0 [mem 0x000000003ffe8000-0x000000003fffbfff]
+    Kernel panic - not syncing: Failed to allocate 32768 bytes for node 0 memory map
+    ---[ end Kernel panic - not syncing: Failed to allocate 32768 bytes for node 0 memory map ]---
+
+The banner, the memory layout, the zone ranges and a real panic all print. The
+kernel runs its own console, its own printk, its own memory setup.
+
+### What the probes proved on the way
+
+    H 00   I 51515100    an 8-bit and a 32-bit load out of the same flash address
+    P Q 01 58            "%c" of a volatile char: 1 byte, 'X'
+    R   01 4c            "%s" of a volatile string: 1 byte, 'L'
+    S   be 4c 69         "%s" of linux_banner: 190 bytes, buffer holds "Li"
+    T
+    U   be 4c 69         the same call printk makes, 8-byte buffer: identical
+
+So vsnprintf was never broken, and neither was the 8-byte prefix buffer.
+
+### Where it stops now
+
+`Failed to allocate 32768 bytes for node 0 memory map`: the page array for the
+24 KiB of usable RAM does not fit in what is left of it. This is an ordinary
+Linux resource problem, not a port bug, and it is the next thing to attack. It
+is also the RAM wall again, from a new direction.
+
+### Two smaller things this run established
+
+- The console is at **74880**, not 115200. `ESP8266_UART_CLK` is 80 MHz in
+  hardware.h, but this board's UART clock is 52 MHz, and 80e6/115200 = 694 is
+  the same divisor the ROM uses for 74880 at 52 MHz. Any capture at 115200
+  shows byte soup. `ESP8266_UART_CLK` should be 52000000.
+- A single RTS pulse does not reset this board; esptool's combined DTR/RTS
+  sequence does.
+
+### Not done
+
+The diagnostic markers are still in the tree, so the boot log is noisy. They
+should come out now that the fault is found.

@@ -1,9 +1,36 @@
-> **Status, Dec 30 2026: the kernel boots on the board.** It reaches
-> `start_kernel`, prints the banner and the memory layout, builds zonelists, and
-> panics in the slab allocator bootstrap with `Out of memory when creating slab
-> kmalloc-96`. Read the top of [STATUS.md](STATUS.md) first: it has the capture,
-> the four fixes that got it there, the numbers behind the wall it is against,
-> and how to build and flash. The sections below are the history that led here.
+# esp8266-linux: abandoned, Dec 30 2026
+
+**Linux boots on the ESP-12E and stops at the allocator. The project is over.**
+
+Linux 7.3.10 was ported to the ESP8266EX (ESP-12E): a platform layer, XIP from
+the 1 MiB flash cache window, a polled UART console, a boot stub, an image
+packer and a flat-binary loader. On the board it runs `start_kernel`, prints its
+banner and its memory layout, builds zonelists, and starts the slab allocator.
+Then it stops, and it cannot go further on this chip. The wall is RAM:
+
+| | |
+| --- | --- |
+| data RAM on the chip | 80 KiB (`Total pages: 20` in the kernel's own log) |
+| kernel statics | 39 KiB `.data` + 19 KiB `.bss` |
+| reserved by memblock | 4 pages |
+| **free once the kernel is up** | **about 13 KB** |
+| what the slab allocator needs | about 52 KB: 13 kmalloc sizes, one cache and one slab page each |
+
+It creates four of those caches and panics with `Out of memory when creating
+slab kmalloc-96`. Closing the gap would mean taking the kernel's static state
+from 58 KiB down to about 18 KiB. That is not trimming features, it is deleting
+the kernel, and what was left would not be Linux.
+
+So there is no shell, no filesystem and no userspace, and none of the three
+editions that were planned (internet, bare bones, offline). What exists is a
+Linux kernel that boots on an 80 KiB chip, which is further than this project
+expected to get, and one measured wall it cannot pass.
+
+**[STATUS.md](STATUS.md) has the whole story**: every fix, every measurement, the
+serial captures they rest on, how to build and how to flash. The sections below
+are the history that led here.
+
+---
 
 # esp8266-linux
 
